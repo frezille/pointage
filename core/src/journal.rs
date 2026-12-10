@@ -59,6 +59,35 @@ pub const POINTAGES: [&str; 7] = [
     "arrivee",
 ];
 const LIEUX: [&str; 4] = ["atelier", "domicile", "chantier", "autre"];
+/// Lieux d'une journée saisie à la main : « atelier » s'affiche « Dépôt ».
+const LIEUX_JOURNEE: [&str; 3] = ["atelier", "domicile", "autre"];
+
+/// Types dont ce code connaît les règles (étage 2). Tout autre type est admis
+/// sur les seules règles communes (étage 1), s'il vient d'un membre de terrain.
+/// Les types qui donnent des droits (entreprise, invitation, membre) sont ici :
+/// ils ne peuvent jamais passer pour un type inconnu.
+const TYPES_CONNUS: [&str; 10] = [
+    "entreprise",
+    "invitation",
+    "membre",
+    "canal.creation",
+    "canal.cloture",
+    "canal.reouverture",
+    "pointage",
+    "correction",
+    "oubli",
+    "pointage.journee",
+];
+
+/// Ce que l'étage 1 sait de l'auteur, passé à l'étage 2.
+struct Admission<'a> {
+    auteur: &'a str,
+    seq: i64,
+    genese: bool,
+    adhesion: bool,
+    responsable: bool,
+    terrain: bool,
+}
 
 pub struct Journal {
     db: Connection,
@@ -308,26 +337,82 @@ impl Journal {
         if role.is_none() && !genese && !adhesion {
             return Err("auteur inconnu de ce nœud".into());
         }
-        let responsable = role.as_deref() == Some("responsable");
-        // Un nœud est membre pour lire et relayer, jamais pour pointer.
-        let terrain = matches!(role.as_deref(), Some("responsable" | "technicien"));
-        let mut role_invite = None;
+        let ctx = Admission {
+            auteur,
+            seq,
+            genese,
+            adhesion,
+            responsable: role.as_deref() == Some("responsable"),
+            // Un nœud est membre pour lire et relayer, jamais pour écrire dans un fil.
+            terrain: matches!(role.as_deref(), Some("responsable" | "technicien")),
+        };
 
+        // Étage 1 (ADR 0003) : règles communes à tous les types.
+        self.admettre_enveloppe(corps)?;
+        // Étage 2 : règles du type, s'il est connu. Un type inconnu est archivé
+        // et relayé tel quel ; il n'alimente aucun index, donc ne donne aucun droit.
+        let role_invite = if TYPES_CONNUS.contains(&type_) {
+            self.admettre_type(&ctx, type_, corps)?
+        } else if ctx.terrain {
+            None
+        } else {
+            return Err(format!("type « {type_} » : réservé aux membres de terrain"));
+        };
+
+        let recu_le = now_ms();
+        let _ = ts; // l'écart ts / recu_le est calculé côté récap, jamais bloquant
+        self.db
+            .execute(
+                "INSERT INTO evenements (hash, auteur, seq, type, charge, sig, recu_le) VALUES (?1,?2,?3,?4,?5,?6,?7)",
+                params![hash, auteur, seq, type_, charge, sig, recu_le],
+            )
+            .map_err(|e| e.to_string())?;
+        let rang = self.db.last_insert_rowid();
+        self.indexer(&hash, auteur, type_, corps, genese, role_invite, recu_le)?;
+        Ok(json!({ "hash": hash, "rang": rang, "recu_le": recu_le }))
+    }
+
+    /// Étage 1 : tout événement, connu ou non. Le corps est un objet, l'aperçu
+    /// (texte de repli pour un client qui ne connaît pas le type) reste court,
+    /// et un canal cité existe.
+    fn admettre_enveloppe(&self, corps: &Value) -> Result<(), String> {
+        if !corps.is_object() {
+            return Err("corps : objet JSON attendu".into());
+        }
+        if let Some(a) = corps.get("apercu")
+            && a.as_str().map(|t| t.chars().count() > 200).unwrap_or(true)
+        {
+            return Err("aperçu : texte de 200 caractères au plus".into());
+        }
+        if corps.get("canal").is_some() && !self.canal_existe(&corps["canal"])? {
+            return Err("canal inconnu".into());
+        }
+        Ok(())
+    }
+
+    /// Étage 2 : règles propres à un type connu. Renvoie le rôle donné par une
+    /// adhésion, seul cas où un événement crée un droit.
+    fn admettre_type(
+        &self,
+        ctx: &Admission,
+        type_: &str,
+        corps: &Value,
+    ) -> Result<Option<String>, String> {
         match type_ {
-            "entreprise" if genese => {
+            "entreprise" if ctx.genese => {
                 if !self.adoption {
                     return Err("nœud pas encore rattaché à une entreprise".into());
                 }
-                if seq != 0 {
+                if ctx.seq != 0 {
                     return Err("genèse : premier événement de son auteur".into());
                 }
                 texte_valide(&corps["nom"], 120).ok_or("genèse : nom d'entreprise requis")?;
                 texte_valide(&corps["responsable"], 80).ok_or("genèse : prénom requis")?;
             }
-            "entreprise" if responsable => {
+            "entreprise" if ctx.responsable => {
                 texte_valide(&corps["nom"], 120).ok_or("entreprise : nom requis")?;
             }
-            "invitation" if responsable => {
+            "invitation" if ctx.responsable => {
                 let h = corps["code_hash"].as_str().unwrap_or("");
                 if h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
                     return Err("invitation : code_hash invalide".into());
@@ -342,8 +427,8 @@ impl Journal {
                     return Err("invitation : code déjà utilisé par une autre invitation".into());
                 }
             }
-            "membre" if adhesion => {
-                if seq != 0 {
+            "membre" if ctx.adhesion => {
+                if ctx.seq != 0 {
                     return Err("adhésion : premier événement de son auteur".into());
                 }
                 texte_valide(&corps["nom"], 80).ok_or("adhésion : prénom requis")?;
@@ -357,20 +442,20 @@ impl Journal {
                 if expire < now_ms() {
                     return Err("code expiré".into());
                 }
-                role_invite = Some(role);
+                return Ok(Some(role));
             }
-            "canal.creation" if responsable => {
+            "canal.creation" if ctx.responsable => {
                 if corps["client"].as_str().unwrap_or("").trim().is_empty() {
                     return Err("canal : client requis".into());
                 }
             }
-            "canal.cloture" | "canal.reouverture" if responsable => {
+            "canal.cloture" | "canal.reouverture" if ctx.responsable => {
                 let c = self.charge_de(corps["canal"].as_str().unwrap_or(""))?;
                 if c.map(|c| c["type"] != "canal.creation").unwrap_or(true) {
                     return Err("canal inconnu".into());
                 }
             }
-            "pointage" if terrain => {
+            "pointage" if ctx.terrain => {
                 let quoi = corps["evenement"].as_str().unwrap_or("");
                 if !POINTAGES.contains(&quoi) {
                     return Err(format!("pointage inconnu : {quoi}"));
@@ -385,24 +470,36 @@ impl Journal {
                     return Err("pointage : canal inconnu".into());
                 }
             }
-            "correction" if terrain => {
+            "correction" if ctx.terrain => {
                 let orig = self
                     .charge_de(corps["ref"].as_str().unwrap_or(""))?
                     .ok_or("correction : original inconnu")?;
-                if orig["type"] != "pointage" {
-                    return Err("correction : l'original n'est pas un pointage".into());
-                }
-                if orig["auteur"] != auteur && !responsable {
+                if orig["auteur"] != ctx.auteur && !ctx.responsable {
                     return Err("on ne corrige que ses propres pointages".into());
                 }
                 if corps["motif"].as_str().unwrap_or("").trim().is_empty() {
                     return Err("correction : motif requis".into());
                 }
-                if !corps["heure_reelle"].is_i64() && corps["annule"] != true {
-                    return Err("correction : heure réelle requise (ou annulation)".into());
+                match orig["type"].as_str().unwrap_or("") {
+                    "pointage" => {
+                        if !corps["heure_reelle"].is_i64() && corps["annule"] != true {
+                            return Err("correction : heure réelle requise (ou annulation)".into());
+                        }
+                    }
+                    "pointage.journee" => {
+                        if corps["annule"] != true {
+                            let r = corps.get("remplace").ok_or(
+                                "correction : journée de remplacement requise (ou annulation)",
+                            )?;
+                            let auteur = orig["auteur"].as_str().unwrap_or("");
+                            let ref_ = corps["ref"].as_str();
+                            self.valider_journee(auteur, r, ref_)?;
+                        }
+                    }
+                    _ => return Err("correction : l'original n'est pas un pointage".into()),
                 }
             }
-            "oubli" if terrain => {
+            "oubli" if ctx.terrain => {
                 // Pointage oublié, déclaré après coup : un pointage complet + motif.
                 if !POINTAGES.contains(&corps["evenement"].as_str().unwrap_or(""))
                     || !corps["heure_reelle"].is_i64()
@@ -411,20 +508,104 @@ impl Journal {
                     return Err("oubli : evenement, heure_reelle et motif requis".into());
                 }
             }
+            "pointage.journee" if ctx.terrain => {
+                self.valider_journee(ctx.auteur, corps, None)?;
+            }
             _ => return Err(format!("type « {type_} » refusé pour cet auteur")),
         }
+        Ok(None)
+    }
 
-        let recu_le = now_ms();
-        let _ = ts; // l'écart ts / recu_le est calculé côté récap, jamais bloquant
+    fn canal_existe(&self, canal: &Value) -> Result<bool, String> {
+        let c = self.charge_de(canal.as_str().unwrap_or(""))?;
+        Ok(c.map(|c| c["type"] == "canal.creation").unwrap_or(false))
+    }
+
+    /// Une journée de pointage saisie à la main (ADR 0003). `exclure` : la
+    /// journée qu'une correction remplace, ignorée dans le contrôle de doublon.
+    fn valider_journee(
+        &self,
+        auteur: &str,
+        corps: &Value,
+        exclure: Option<&str>,
+    ) -> Result<(), String> {
+        if !self.canal_existe(&corps["canal"])? {
+            return Err("journée : canal inconnu".into());
+        }
+        let jour = corps["jour"].as_str().unwrap_or("");
+        let b = jour.as_bytes();
+        let format_ok = b.len() == 10
+            && b[4] == b'-'
+            && b[7] == b'-'
+            && b.iter()
+                .enumerate()
+                .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit());
+        if !format_ok {
+            return Err("journée : jour au format AAAA-MM-JJ".into());
+        }
+        let borne = |cle: &str| -> Result<(i64, &str), String> {
+            let heure = corps[cle]["heure"]
+                .as_i64()
+                .ok_or(format!("journée : heure de {cle} requise"))?;
+            let lieu = corps[cle]["lieu"].as_str().unwrap_or("");
+            if !LIEUX_JOURNEE.contains(&lieu) {
+                return Err(format!(
+                    "journée : lieu de {cle} (atelier, domicile, autre)"
+                ));
+            }
+            Ok((heure, lieu))
+        };
+        let (depart, _) = borne("depart")?;
+        let (retour, _) = borne("retour")?;
+        let duree = |cle: &str| -> Result<i64, String> {
+            corps[cle]
+                .as_i64()
+                .filter(|m| (0..=1440).contains(m))
+                .ok_or(format!("journée : {cle} entre 0 et 1440"))
+        };
+        let hors_site =
+            duree("trajet_aller_min")? + duree("trajet_retour_min")? + duree("pause_min")?;
+        let amplitude = (retour - depart) / 60_000;
+        if amplitude <= 0 || amplitude > 1440 {
+            return Err("journée : le retour suit le départ, dans les 24 h".into());
+        }
+        if hors_site >= amplitude {
+            return Err("journée : trajets et pause dépassent l'amplitude".into());
+        }
+        if let Some(n) = corps.get("note")
+            && n.as_str().map(|t| t.chars().count() > 500).unwrap_or(true)
+        {
+            return Err("journée : note de 500 caractères au plus".into());
+        }
+        if self.journee_existe(auteur, jour, corps["canal"].as_str().unwrap_or(""), exclure)? {
+            return Err("journée déjà saisie pour ce chantier : corrige la première".into());
+        }
+        Ok(())
+    }
+
+    /// Une journée non annulée du même auteur, même jour, même chantier.
+    fn journee_existe(
+        &self,
+        auteur: &str,
+        jour: &str,
+        canal: &str,
+        exclure: Option<&str>,
+    ) -> Result<bool, String> {
         self.db
-            .execute(
-                "INSERT INTO evenements (hash, auteur, seq, type, charge, sig, recu_le) VALUES (?1,?2,?3,?4,?5,?6,?7)",
-                params![hash, auteur, seq, type_, charge, sig, recu_le],
+            .query_row(
+                "SELECT COUNT(*) FROM evenements e
+                 WHERE e.type='pointage.journee' AND e.auteur=?1
+                   AND json_extract(e.charge,'$.corps.jour')=?2
+                   AND json_extract(e.charge,'$.corps.canal')=?3
+                   AND e.hash IS NOT ?4
+                   AND NOT EXISTS (SELECT 1 FROM evenements c WHERE c.type='correction'
+                       AND json_extract(c.charge,'$.corps.ref')=e.hash
+                       AND json_extract(c.charge,'$.corps.annule')=1)",
+                params![auteur, jour, canal, exclure],
+                |r| r.get::<_, i64>(0),
             )
-            .map_err(|e| e.to_string())?;
-        let rang = self.db.last_insert_rowid();
-        self.indexer(&hash, auteur, type_, corps, genese, role_invite, recu_le)?;
-        Ok(json!({ "hash": hash, "rang": rang, "recu_le": recu_le }))
+            .map(|n| n > 0)
+            .map_err(|e| e.to_string())
     }
 
     /// Tient à jour les index dérivés (membres, invitations) après un ajout.
@@ -744,6 +925,243 @@ mod tests {
         let charge = json!({"v":1,"auteur":cle,"seq":2,"prec":dernier,"ts":now_ms(),"type":"canal.creation","corps":{"client":"C"}}).to_string();
         let sig = hex::encode(k.sign(charge.as_bytes()).to_bytes());
         assert!(j.ajouter(&charge, &sig).is_err());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+    /// Entreprise adoptée, un technicien inscrit et un chantier créé.
+    /// Renvoie (journal, dossier, clé tech, pub tech, dernier hash tech, canal).
+    fn chantier_ouvert() -> (
+        Journal,
+        std::path::PathBuf,
+        SigningKey,
+        String,
+        String,
+        String,
+    ) {
+        let (mut j, d, k, cle, dernier) = entreprise_adoptee();
+        let i = invitation(&k, &cle, 2, &dernier, "TECH-0001", "technicien");
+        j.ajouter(&i.0, &i.1).unwrap();
+        let c = ev(
+            &k,
+            &cle,
+            3,
+            Some(&h(&i)),
+            "canal.creation",
+            json!({"client":"C"}),
+        );
+        j.ajouter(&c.0, &c.1).unwrap();
+        let (kt, ct) = appareil();
+        let m = ev(
+            &kt,
+            &ct,
+            0,
+            None,
+            "membre",
+            json!({"code":"TECH-0001","nom":"Bob"}),
+        );
+        j.ajouter(&m.0, &m.1).unwrap();
+        (j, d, kt, ct, h(&m), h(&c))
+    }
+
+    const H7: i64 = 1_797_000_000_000;
+
+    fn journee(
+        canal: &str,
+        jour: &str,
+        dep: i64,
+        ret: i64,
+        aller: i64,
+        retour: i64,
+        pause: i64,
+    ) -> Value {
+        json!({"canal":canal,"apercu":"Pointage","jour":jour,
+               "depart":{"heure":dep,"lieu":"atelier"},"retour":{"heure":ret,"lieu":"domicile"},
+               "trajet_aller_min":aller,"trajet_retour_min":retour,"pause_min":pause})
+    }
+
+    #[test]
+    fn type_inconnu_archive_d_un_technicien_refuse_du_noeud() {
+        let (mut j, d, kt, ct, prec, canal) = chantier_ouvert();
+        let x = ev(
+            &kt,
+            &ct,
+            1,
+            Some(&prec),
+            "piece.consommee",
+            json!({"canal":canal,"apercu":"Joint 35 mm","ref_piece":"J35"}),
+        );
+        j.ajouter(&x.0, &x.1).unwrap();
+        assert!(
+            j.emettre("piece.consommee", json!({"apercu":"x"})).is_err(),
+            "le nœud n'écrit pas"
+        );
+        // Étage 1 toujours appliqué : canal inexistant, corps non objet, aperçu trop long.
+        let y = ev(
+            &kt,
+            &ct,
+            2,
+            Some(&h(&x)),
+            "piece.consommee",
+            json!({"canal":"0".repeat(64)}),
+        );
+        assert_eq!(j.ajouter(&y.0, &y.1).unwrap_err(), "canal inconnu");
+        let y = ev(&kt, &ct, 2, Some(&h(&x)), "note", json!("texte"));
+        assert!(j.ajouter(&y.0, &y.1).is_err());
+        let y = ev(
+            &kt,
+            &ct,
+            2,
+            Some(&h(&x)),
+            "note",
+            json!({"apercu":"a".repeat(201)}),
+        );
+        assert!(j.ajouter(&y.0, &y.1).is_err());
+        assert_eq!(j.verifier_tout().unwrap(), 7);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn type_d_administration_jamais_traite_comme_inconnu() {
+        let (mut j, d, kt, ct, prec, _) = chantier_ouvert();
+        let i = invitation(&kt, &ct, 1, &prec, "X", "responsable");
+        assert!(j.ajouter(&i.0, &i.1).is_err(), "un technicien n'invite pas");
+        let e = ev(
+            &kt,
+            &ct,
+            1,
+            Some(&prec),
+            "entreprise",
+            json!({"nom":"Pirate"}),
+        );
+        assert!(
+            j.ajouter(&e.0, &e.1).is_err(),
+            "un technicien ne renomme pas"
+        );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn journee_valide_doublon_et_amplitude() {
+        let (mut j, d, kt, ct, prec, canal) = chantier_ouvert();
+        // 7h30 → 17h15 : 585 min d'amplitude, 140 min hors site.
+        let dep = H7;
+        let ret = H7 + 585 * 60_000;
+        let a = ev(
+            &kt,
+            &ct,
+            1,
+            Some(&prec),
+            "pointage.journee",
+            journee(&canal, "2026-12-10", dep, ret, 45, 50, 45),
+        );
+        j.ajouter(&a.0, &a.1).unwrap();
+        let b = ev(
+            &kt,
+            &ct,
+            2,
+            Some(&h(&a)),
+            "pointage.journee",
+            journee(&canal, "2026-12-10", dep, ret, 0, 0, 0),
+        );
+        assert!(
+            j.ajouter(&b.0, &b.1)
+                .unwrap_err()
+                .contains("corrige la première")
+        );
+        let b = ev(
+            &kt,
+            &ct,
+            2,
+            Some(&h(&a)),
+            "pointage.journee",
+            journee(&canal, "2026-12-11", dep, ret, 300, 200, 85),
+        );
+        assert!(j.ajouter(&b.0, &b.1).unwrap_err().contains("amplitude"));
+        let b = ev(
+            &kt,
+            &ct,
+            2,
+            Some(&h(&a)),
+            "pointage.journee",
+            journee(&canal, "2026-12-11", ret, dep, 0, 0, 0),
+        );
+        assert!(j.ajouter(&b.0, &b.1).is_err(), "retour avant départ");
+        let b = ev(
+            &kt,
+            &ct,
+            2,
+            Some(&h(&a)),
+            "pointage.journee",
+            journee(&canal, "11/12/2026", dep, ret, 0, 0, 0),
+        );
+        assert!(j.ajouter(&b.0, &b.1).is_err(), "format du jour");
+        let mut c = journee(&canal, "2026-12-11", dep, ret, 0, 0, 0);
+        c["depart"]["lieu"] = json!("lune");
+        let b = ev(&kt, &ct, 2, Some(&h(&a)), "pointage.journee", c);
+        assert!(j.ajouter(&b.0, &b.1).is_err(), "lieu inconnu");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn journee_corrigee_puis_annulee_libere_le_jour() {
+        let (mut j, d, kt, ct, prec, canal) = chantier_ouvert();
+        let ret = H7 + 585 * 60_000;
+        let a = ev(
+            &kt,
+            &ct,
+            1,
+            Some(&prec),
+            "pointage.journee",
+            journee(&canal, "2026-12-10", H7, ret, 45, 50, 45),
+        );
+        j.ajouter(&a.0, &a.1).unwrap();
+        let sans_motif = ev(
+            &kt,
+            &ct,
+            2,
+            Some(&h(&a)),
+            "correction",
+            json!({"ref":h(&a),"remplace":journee(&canal, "2026-12-10", H7, ret, 30, 30, 45)}),
+        );
+        assert!(j.ajouter(&sans_motif.0, &sans_motif.1).is_err());
+        let fausse = ev(
+            &kt,
+            &ct,
+            2,
+            Some(&h(&a)),
+            "correction",
+            json!({"ref":h(&a),"motif":"m","remplace":journee(&canal, "2026-12-10", H7, ret, 600, 0, 0)}),
+        );
+        assert!(
+            j.ajouter(&fausse.0, &fausse.1).is_err(),
+            "remplacement revalidé"
+        );
+        let c = ev(
+            &kt,
+            &ct,
+            2,
+            Some(&h(&a)),
+            "correction",
+            json!({"ref":h(&a),"motif":"trajet surestimé","remplace":journee(&canal, "2026-12-10", H7, ret, 30, 30, 45)}),
+        );
+        j.ajouter(&c.0, &c.1).unwrap();
+        let x = ev(
+            &kt,
+            &ct,
+            3,
+            Some(&h(&c)),
+            "correction",
+            json!({"ref":h(&a),"motif":"doublon","annule":true}),
+        );
+        j.ajouter(&x.0, &x.1).unwrap();
+        let n = ev(
+            &kt,
+            &ct,
+            4,
+            Some(&h(&x)),
+            "pointage.journee",
+            journee(&canal, "2026-12-10", H7, ret, 0, 0, 0),
+        );
+        j.ajouter(&n.0, &n.1).unwrap();
         std::fs::remove_dir_all(d).unwrap();
     }
 }

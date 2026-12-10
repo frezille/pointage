@@ -2,6 +2,12 @@
 
 ## Non publié
 
+### Ajouté (ADR 0003)
+- Admission en deux étages : règles communes à tout événement, puis règles du type s'il est connu. Un type inconnu venant d'un responsable ou d'un technicien est archivé et relayé ; il ne crée aucun droit. Champ `apercu` de repli.
+- Type `pointage.journee` : journée saisie à la main (départ, retour, trajets, pause), temps sur site calculé, une par jour et par chantier, corrigeable (`remplace`) ou annulable.
+- PWA : bouton « Saisir une journée », journées dans « Journal » (corriger, annuler) et dans la semaine et l'export, contenus inconnus affichés par leur aperçu.
+- `docs/types.md` : référence des types.
+
 ### Modifié
 - Le journal (format, signatures, admission, SQLite) devient la bibliothèque `pointage-core` (dossier `core/`), partagée par le nœud et bientôt par l'appli Android. Espace de travail Cargo à la racine ; binaire dans `target/release/`. Aucun changement de comportement ni de format.
 

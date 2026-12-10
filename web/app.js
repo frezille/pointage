@@ -15,6 +15,10 @@ const heure = (t) => new Date(t).toLocaleTimeString("fr-FR", { hour: "2-digit", 
 const date = (t) => new Date(t).toLocaleDateString("fr-FR", { weekday: "short", day: "numeric", month: "short" });
 const LIEUX = { atelier: "Atelier", domicile: "Domicile", chantier: "Autre chantier", autre: "Autre" };
 const RAPPEL_HEURES = 10;
+const LIEUX_JOURNEE = { atelier: "Dépôt", domicile: "Domicile", autre: "Autre chantier" };
+// Types que cette version sait afficher ; les autres le sont par leur aperçu (ADR 0003).
+const TYPES_CONNUS = ["entreprise", "invitation", "membre", "canal.creation", "canal.cloture", "canal.reouverture",
+  "pointage", "correction", "oubli", "pointage.journee"];
 
 let moi = null;
 let evs = [];
@@ -143,6 +147,7 @@ function vuePointer() {
     h("div", { class: "boutons" },
       boutons.map((b, i) => h("button", { class: i === 0 ? "principal" : "gros", disabled: pasDeCanal && b === "depart",
         onclick: () => action(b, etat) }, H.LIBELLES[b]))),
+    h("button", { class: "gros", disabled: pasDeCanal, onclick: () => formJournee() }, "Saisir une journée"),
     aujourdhui.length ? h("div", {}, h("h3", {}, "Aujourd'hui"),
       h("ul", { class: "fil" }, aujourdhui.map((p) =>
         h("li", {}, h("b", {}, heure(p.heure)), " ", H.LIBELLES[p.evenement],
@@ -152,7 +157,8 @@ function vuePointer() {
 // ---------- semaine ----------
 function calculSemaine(cle) {
   const pts = H.pointagesEffectifs(evs, cle);
-  const { segments, anomalies } = H.rejouer(pts);
+  const { segments: direct, anomalies } = H.rejouer(pts);
+  const segments = [...direct, ...H.journeesEffectives(evs, cle).flatMap(H.segmentsJournee)];
   const debut = semaine, fin = semaine + 7 * 86_400_000;
   const segs = segments.filter((s) => s.debut >= debut && s.debut < fin);
   const ecarts = H.ecartsHorloge(evs, cle).filter((a) => a.heure >= debut && a.heure < fin);
@@ -234,7 +240,26 @@ function vueJournal() {
     }
     await recharger(); synchro();
   };
+  const journees = H.journeesEffectives(evs, moi.cle).slice(-20).reverse();
+  const annuler = (j) => async () => {
+    const motif = prompt("Motif de l'annulation (court, obligatoire) :", "");
+    if (!motif) return;
+    await S.emettre("correction", { ref: j.hash, annule: true, motif });
+    await recharger(); synchro();
+  };
+  const inconnus = evs.filter((e) => !TYPES_CONNUS.includes(e.type)).slice(-20).reverse();
   return h("section", {},
+    journees.length ? h("div", {}, h("h3", {}, "Journées"), h("ul", { class: "fil" }, journees.map((j) => h("li", {},
+      h("b", {}, date(j.depart.heure)), ` · ${H.hm(H.calculJournee(j).site)} sur site`,
+      h("span", { class: "petit" }, ` · ${nomCanal(j.canal)}`),
+      h("div", { class: "petit" }, `${LIEUX_JOURNEE[j.depart.lieu]} ${heure(j.depart.heure)} → ${LIEUX_JOURNEE[j.retour.lieu].toLowerCase()} ${heure(j.retour.heure)} · trajets ${j.trajet_aller_min + j.trajet_retour_min} min · pause ${j.pause_min} min`),
+      j.corrige ? h("div", { class: "petit" }, `Corrigé : ${j.motifs.join(", ")}`) : null,
+      h("button", { class: "lien", onclick: () => formJournee(j) }, "Corriger"), " ",
+      h("button", { class: "lien", onclick: annuler(j) }, "Annuler"))))) : null,
+    inconnus.length ? h("div", {}, h("h3", {}, "Autres contenus"), h("ul", { class: "fil" }, inconnus.map((e) => h("li", {},
+      h("b", {}, `${date(e.ts)} ${heure(e.ts)}`), " ", String(e.corps?.apercu || e.type),
+      h("div", { class: "petit" }, "Pas encore pris en charge par cette version."))))) : null,
+    h("h3", {}, "Pointages"),
     h("button", { class: "gros", onclick: oubli }, "Déclarer un pointage oublié"),
     h("ul", { class: "fil" }, pts.map((p) => h("li", {},
       h("b", {}, `${date(p.heure)} ${heure(p.heure)}`), " ", H.LIBELLES[p.evenement],
@@ -263,6 +288,68 @@ async function oubli() {
   if (!motif) return;
   await S.emettre("oubli", { evenement: ev, heure_reelle: t, canal, lieu, motif });
   await recharger(); synchro();
+}
+
+// ---------- journée saisie à la main (ADR 0003) ----------
+const hhmm = (t) => { const d = new Date(t); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+const instant = (jour, hm) => new Date(`${jour}T${hm}`).getTime();
+
+// Nouvelle journée, ou correction d'une journée existante (corps « remplace »).
+function formJournee(existante = null) {
+  const e = existante;
+  const lieux = (nom, v) => h("select", { name: nom }, Object.entries(LIEUX_JOURNEE).map(([k, l]) =>
+    h("option", { value: k, selected: k === v }, l)));
+  const duree = (nom, lib, v) => h("label", { class: "petit" }, lib,
+    h("input", { name: nom, type: "number", inputmode: "numeric", min: 0, max: 1440, step: 5, value: v }));
+  const chantiers = e ? [[e.canal, nomCanal(e.canal)]] : canauxOuverts();
+  const resume = h("p", { class: "etat" });
+  const erreur = h("p", { class: "alerte", hidden: true });
+  const lire = (f) => {
+    const d = Object.fromEntries(new FormData(f));
+    let retour = instant(d.jour, d.retour);
+    const depart = instant(d.jour, d.depart);
+    if (retour <= depart) retour += 86_400_000; // retour après minuit
+    return { canal: d.canal, jour: d.jour,
+      depart: { heure: depart, lieu: d.lieu_depart }, retour: { heure: retour, lieu: d.lieu_retour },
+      trajet_aller_min: +d.trajet_aller_min, trajet_retour_min: +d.trajet_retour_min, pause_min: +d.pause_min };
+  };
+  const majResume = (f) => {
+    const j = lire(f);
+    const { site, amplitude } = H.calculJournee(j);
+    resume.textContent = site > 0 ? `Sur site : ${H.hm(site)} · amplitude ${H.hm(amplitude)}` : "Sur site : —";
+  };
+  const form = h("form", { class: "carte", oninput: (ev) => majResume(ev.currentTarget), onsubmit: async (ev) => {
+    ev.preventDefault();
+    const j = lire(ev.target);
+    const msg = H.erreurJournee(j, H.journeesEffectives(evs, moi.cle), e?.hash);
+    if (msg) { erreur.textContent = msg; erreur.hidden = false; return; }
+    const { site } = H.calculJournee(j);
+    const corps = { ...j, apercu: `Pointage ${H.hm(site)} sur site, ${heure(j.depart.heure)} → ${heure(j.retour.heure)}` };
+    if (e) {
+      const motif = prompt("Motif de la correction (court, obligatoire) :", "");
+      if (!motif) return;
+      await S.emettre("correction", { ref: e.hash, motif, remplace: corps });
+    } else await S.emettre("pointage.journee", corps);
+    fond.remove();
+    if (navigator.vibrate) navigator.vibrate(60);
+    await recharger(); synchro();
+  } },
+    h("h2", {}, e ? "Corriger la journée" : "Journée"),
+    h("select", { name: "canal", required: true }, chantiers.map(([v, l]) => h("option", { value: v }, l))),
+    h("input", { name: "jour", type: "date", required: true, value: e?.jour || H.jourCle(Date.now()) }),
+    h("label", { class: "petit" }, "Départ", h("input", { name: "depart", type: "time", required: true, value: e ? hhmm(e.depart.heure) : "07:30" })),
+    lieux("lieu_depart", e?.depart.lieu || "atelier"),
+    h("label", { class: "petit" }, "Retour", h("input", { name: "retour", type: "time", required: true, value: e ? hhmm(e.retour.heure) : "17:00" })),
+    lieux("lieu_retour", e?.retour.lieu || "atelier"),
+    duree("trajet_aller_min", "Trajet aller (min)", e?.trajet_aller_min ?? 30),
+    duree("trajet_retour_min", "Trajet retour (min)", e?.trajet_retour_min ?? 30),
+    duree("pause_min", "Pause (min)", e?.pause_min ?? 45),
+    resume, erreur,
+    h("button", { class: "principal", type: "submit" }, e ? "Corriger" : "Enregistrer"),
+    h("button", { class: "secondaire", type: "button", onclick: () => fond.remove() }, "Annuler"));
+  const fond = h("div", { class: "fond" }, h("div", { class: "feuille" }, form));
+  document.body.append(fond);
+  majResume(form);
 }
 
 // ---------- chantiers ----------

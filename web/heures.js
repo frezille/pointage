@@ -163,3 +163,65 @@ export const jourCle = (t) => {
 };
 
 export const hm = (min) => `${Math.floor(min / 60)}h${String(min % 60).padStart(2, "0")}`;
+
+// ---------- journées saisies à la main (ADR 0003, type « pointage.journee ») ----------
+// Une journée sur un chantier : départ et retour (heure + lieu), trajets et pause
+// en minutes. Le temps sur site est calculé, jamais saisi.
+
+export const LIEUX_JOURNEE = ["atelier", "domicile", "autre"];
+
+// Journées effectives d'un auteur, corrections (remplace / annule) appliquées.
+export function journeesEffectives(evs, auteur) {
+  const parHash = new Map();
+  for (const e of evs) {
+    if (e.type === "pointage.journee" && e.auteur === auteur)
+      parHash.set(e.hash, { hash: e.hash, ...e.corps, heure_saisie: e.ts, corrige: false, annule: false, motifs: [] });
+    else if (e.type === "correction" && parHash.has(e.corps.ref)) {
+      const j = parHash.get(e.corps.ref);
+      j.corrige = true;
+      j.motifs.push(e.corps.motif);
+      if (e.corps.annule) j.annule = true;
+      else if (e.corps.remplace) Object.assign(j, e.corps.remplace);
+    }
+  }
+  return [...parHash.values()].filter((j) => !j.annule).sort((a, b) => a.depart.heure - b.depart.heure);
+}
+
+// Minutes d'amplitude (départ → retour) et de présence sur site.
+export function calculJournee(j) {
+  const amplitude = Math.round((j.retour.heure - j.depart.heure) / 60_000);
+  return { amplitude, site: amplitude - j.trajet_aller_min - j.trajet_retour_min - j.pause_min };
+}
+
+// Mêmes règles que l'admission du nœud (core/src/journal.rs), pour refuser
+// avant de signer : un événement refusé par le nœud bloquerait la chaîne.
+export function erreurJournee(j, existantes = [], sauf = null) {
+  if (!j.canal) return "Chantier requis.";
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(j.jour || "")) return "Jour invalide.";
+  if (!LIEUX_JOURNEE.includes(j.depart?.lieu) || !LIEUX_JOURNEE.includes(j.retour?.lieu)) return "Lieu requis.";
+  for (const k of ["trajet_aller_min", "trajet_retour_min", "pause_min"])
+    if (!Number.isInteger(j[k]) || j[k] < 0 || j[k] > 1440) return "Durée entre 0 et 1440 min.";
+  const { amplitude, site } = calculJournee(j);
+  if (amplitude <= 0 || amplitude > 1440) return "Le retour doit suivre le départ, dans les 24 h.";
+  if (site <= 0) return "Trajets et pause dépassent l'amplitude.";
+  if (existantes.some((x) => x.hash !== sauf && x.jour === j.jour && x.canal === j.canal))
+    return "Journée déjà saisie pour ce chantier : corrige-la dans « Journal ».";
+  return null;
+}
+
+// Segments comparables à ceux de rejouer() : aller, travail, pause, retour,
+// mis bout à bout. La place de la pause dans la journée n'est pas connue.
+export function segmentsJournee(j) {
+  const { site } = calculJournee(j);
+  const t0 = j.depart.heure;
+  const t1 = t0 + j.trajet_aller_min * 60_000;
+  const t2 = t1 + site * 60_000;
+  const t3 = t2 + j.pause_min * 60_000;
+  const s = (categorie, debut, fin) => ({ categorie, debut, fin, canal: j.canal, corrige: j.corrige });
+  return [
+    s(categorieTrajet(j.depart.lieu), t0, t1),
+    s("travail", t1, t2),
+    s("pause", t2, t3),
+    s(categorieTrajet(j.retour.lieu), t3, j.retour.heure),
+  ].filter((x) => x.fin > x.debut);
+}

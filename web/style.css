@@ -40,3 +40,4 @@ td.num { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600
 .invitation { text-align: center; }
 .invitation img { width: 240px; height: 240px; margin: auto; background: #fff; }
 .code { font: 700 24px/1.2 ui-monospace, monospace; letter-spacing: 2px; margin: 4px 0; }
+.carte label { display: grid; gap: 4px; }

@@ -1,0 +1,43 @@
+# Types d'événements
+
+Référence des types du journal (format v2). Les règles d'admission font foi dans `core/src/journal.rs` ; ce fichier les résume. Règles d'évolution : ADR 0003.
+
+## Règles communes (étage 1, tout type)
+
+- Signature Ed25519 valide, chaîne de l'auteur sans trou ni fourche, charge de 64 Ko au plus.
+- `corps` est un objet JSON.
+- `apercu` (facultatif) : texte de 200 caractères au plus, affiché par un client qui ne connaît pas le type.
+- `canal` (s'il est présent) : hash d'un `canal.creation` existant.
+- Un type inconnu de ce code est admis sur ces seules règles, s'il vient d'un responsable ou d'un technicien. Il ne crée aucun droit.
+- Un type ne change jamais de sens : un changement incompatible prend un nouveau nom (`pointage.journee.2`). Un champ ajouté est facultatif.
+
+## Types connus (étage 2)
+
+| Type | Auteur | Corps |
+| --- | --- | --- |
+| `entreprise` | genèse, puis responsable | `nom`, `responsable` (genèse) |
+| `invitation` | responsable | `code_hash`, `role` (responsable, technicien, noeud), `expire` |
+| `membre` | nouvel appareil | `code`, `nom` |
+| `canal.creation` | responsable | `client`, `site`, `equipement`, `motif` |
+| `canal.cloture`, `canal.reouverture` | responsable | `canal` |
+| `pointage` | terrain | `evenement` (7 boutons), `canal`, `lieu` au départ |
+| `oubli` | terrain | `evenement`, `heure_reelle`, `motif`, `canal`, `lieu` |
+| `pointage.journee` | terrain | voir ci-dessous |
+| `correction` | terrain (le sien) ou responsable | `ref`, `motif`, puis `heure_reelle` ou `annule` (pointage), `remplace` ou `annule` (journée) |
+
+« Terrain » : responsable ou technicien. Le nœud n'écrit que sa propre adhésion.
+
+## `pointage.journee`
+
+Une journée sur un chantier, saisie à la main. Le temps sur site se calcule, il n'est jamais saisi.
+
+```json
+{"canal":"<hash>","apercu":"Pointage 7h25 sur site, 07:30 → 17:15","jour":"2026-12-10",
+ "depart":{"heure":1797000000000,"lieu":"atelier"},"retour":{"heure":1797035100000,"lieu":"domicile"},
+ "trajet_aller_min":45,"trajet_retour_min":50,"pause_min":45,"note":"facultative"}
+```
+
+- `heure` en millisecondes ; `lieu` parmi `atelier` (affiché « Dépôt »), `domicile`, `autre`.
+- Durées entières de 0 à 1440 min ; le retour suit le départ dans les 24 h ; trajets + pause restent sous l'amplitude.
+- Une seule journée non annulée par auteur, jour et chantier : la suivante se fait par `correction`.
+- Sur site = (retour − départ) − trajets − pause. À l'export, un trajet est qualifié par son lieu : domicile (pas du travail effectif), dépôt (travail effectif), autre (à qualifier).

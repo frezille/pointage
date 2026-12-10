@@ -6,6 +6,7 @@ Nœud d'entreprise + application de pointage (PWA Android), première brique de 
 
 - **Nœud d'entreprise** (`node/`, Rust) : il porte l'entité entreprise (nom, clé du nœud, membres et rôles) et le journal. Le journal est en ajout seul et contient des événements signés Ed25519, chaînés par auteur. Le nœud vérifie chaque signature et chaque chaîne, ajoute sa propre heure de réception et refuse toute modification (c'est aussi verrouillé par des triggers SQLite). La commande `verifier` revérifie tout le journal.
 - **PWA** (`web/`) : elle s'installe depuis Chrome sur Android avec « Ajouter à l'écran d'accueil ». La clé de signature est créée sur le téléphone et n'en sort pas. On peut pointer hors ligne : les événements sont signés, mis en file, puis envoyés dès que le nœud répond.
+  - La saisie d'une journée : départ et retour (dépôt, domicile ou autre chantier), trajets et pause ; le temps sur site est calculé. Corriger ou annuler depuis « Journal ».
   - Les 7 pointages (départ avec son point de départ, arrivée sur site, pauses, fin de travail, départ du site avec sa destination, arrivée), avec le bouton suivant logique en avant.
   - L'enchaînement de chantiers : le trajet entre deux chantiers est rattaché au chantier d'arrivée.
   - Les corrections, qui référencent l'original avec un motif, et les oublis déclarés après coup, avec leur heure de saisie. Tout reste visible.
@@ -18,11 +19,11 @@ Pas encore fait : photos et documents, invitation par QR, récap hebdo signé et
 ## Format d'un événement
 
 ```json
-{"v":1,"auteur":"<clé pub hex>","seq":12,"prec":"<sha256 de l'événement précédent de l'auteur>",
+{"v":2,"auteur":"<clé pub hex>","seq":12,"prec":"<sha256 de l'événement précédent de l'auteur>",
  "ts":1796925343912,"type":"pointage","corps":{"evenement":"depart","lieu":"atelier","canal":"<hash>"}}
 ```
 
-Le texte JSON est signé tel quel (champ `charge`), et son hash SHA-256 sert d'identifiant. Il n'y a pas de canonicalisation à gérer. Types : `entreprise`, `membre` (émis par le nœud seulement), `canal.creation`, `canal.cloture`, `canal.reouverture`, `pointage`, `correction`, `oubli`.
+Le texte JSON est signé tel quel (champ `charge`), et son hash SHA-256 sert d'identifiant. Il n'y a pas de canonicalisation à gérer. Les types et leurs règles sont décrits dans [docs/types.md](docs/types.md). Un type inconnu d'un ancien client est gardé et relayé, jamais refusé pour cette seule raison (ADR 0003).
 
 ## Déploiement Docker
 
