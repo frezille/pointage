@@ -23,6 +23,40 @@ use tower_http::services::ServeDir;
 
 type Etat = Arc<Mutex<Journal>>;
 
+/// Empreinte des fichiers de l'appli servis, calculée au démarrage. L'appli
+/// ouverte la compare à chaque synchro et se recharge quand elle change.
+static VERSION_APPLI: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Hache noms et contenus de tous les fichiers du dossier, dans un ordre stable.
+fn empreinte_dossier(dossier: &std::path::Path) -> String {
+    let mut fichiers = vec![];
+    let mut a_voir = vec![dossier.to_path_buf()];
+    while let Some(d) = a_voir.pop() {
+        for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                a_voir.push(p)
+            } else {
+                fichiers.push(p)
+            }
+        }
+    }
+    fichiers.sort();
+    let mut tout = vec![];
+    for f in fichiers {
+        tout.extend(
+            f.strip_prefix(dossier)
+                .unwrap_or(&f)
+                .to_string_lossy()
+                .as_bytes(),
+        );
+        tout.push(0);
+        tout.extend(std::fs::read(&f).unwrap_or_default());
+        tout.push(0);
+    }
+    journal::sha256_hex(&tout)[..12].to_string()
+}
+
 struct Erreur(StatusCode, String);
 impl IntoResponse for Erreur {
     fn into_response(self) -> Response {
@@ -104,6 +138,9 @@ async fn main() {
         Some("serve") => {
             let adresse = arg(&args, "--adresse").unwrap_or_else(|| "127.0.0.1:8080".into());
             let web = arg(&args, "--web").unwrap_or_else(|| "./web".into());
+            let version =
+                VERSION_APPLI.get_or_init(|| empreinte_dossier(std::path::Path::new(&web)));
+            log(format_args!("version de l'appli : {version}"));
             if let Ok(Some(code)) = j.code_installation() {
                 // Seul secret jamais anonymisé : il faut pouvoir le lire pour installer.
                 log(format_args!(
@@ -206,6 +243,7 @@ async fn info(State(e): State<Etat>) -> Result<Json<Value>, Erreur> {
         "installe": entreprise.is_some(),
         "id_entreprise": j.id_entreprise().map_err(|x| err(StatusCode::INTERNAL_SERVER_ERROR, x))?,
         "noeud": j.cle_publique(),
+        "version_appli": VERSION_APPLI.get(),
         "heure_noeud": now_ms(),
     })))
 }
@@ -426,6 +464,19 @@ mod tests {
             l,
             "https://pointage.exemple.fr/#rejoindre=AAAA-BBBB-CCCC&e=e1&n=n1&v=1"
         );
+    }
+
+    #[test]
+    fn empreinte_change_avec_le_contenu() {
+        let d = std::env::temp_dir().join(format!("pointage-empreinte-{}", std::process::id()));
+        std::fs::create_dir_all(d.join("sous")).unwrap();
+        std::fs::write(d.join("a.js"), "1").unwrap();
+        std::fs::write(d.join("sous/b.css"), "x").unwrap();
+        let avant = empreinte_dossier(&d);
+        assert_eq!(avant, empreinte_dossier(&d), "stable");
+        std::fs::write(d.join("sous/b.css"), "y").unwrap();
+        assert_ne!(avant, empreinte_dossier(&d));
+        std::fs::remove_dir_all(&d).unwrap();
     }
 
     #[test]

@@ -54,6 +54,17 @@ async function synchro() {
   etranger = !!r.etranger;
   message = r.ok || r.horsLigne || r.etranger ? null : r.erreur;
   await recharger();
+  rechargerSiNouvelleVersion();
+}
+
+// Nouvelle version de l'appli sur le nœud : on recharge, sauf si l'utilisateur
+// est en train de saisir ou de choisir quelque chose.
+let versionChargee = null;
+function rechargerSiNouvelleVersion() {
+  if (!S.versionAppli) return;
+  versionChargee ??= S.versionAppli;
+  const occupe = document.querySelector(".fond") || document.activeElement?.matches("input, select, textarea");
+  if (S.versionAppli !== versionChargee && !occupe) location.reload();
 }
 
 // ---------- pointage ----------

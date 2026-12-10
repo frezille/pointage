@@ -121,10 +121,14 @@ export async function reinitialiser() {
 // Un proxy d'authentification devant le nœud répond par une redirection quand
 // sa session a expiré : sans redirect "manual", fetch la suivrait et échouerait
 // comme une simple coupure réseau.
+// Version de l'appli annoncée par le nœud à la dernière synchro.
+export let versionAppli = null;
+
 async function verifierNoeud() {
   const r = await fetch("/api/info", { redirect: "manual" });
   if (r.type === "opaqueredirect") return { ok: false, erreur: "Session expirée : recharge la page." };
   const info = await r.json();
+  versionAppli = info.version_appli ?? null;
   const connu = await kvGet("noeud");
   if (connu && info.noeud !== connu) return { ok: false, etranger: true };
   return { ok: true, noeud: info.noeud };

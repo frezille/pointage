@@ -16,6 +16,7 @@
 
 ### Ajouté (diagnostic)
 - Nœud : logs anonymes, une ligne par appel d'API et la raison de chaque refus (adhésion, envoi, lecture), appareil identifié par 8 caractères de sa clé.
+- PWA : rechargement automatique quand le nœud sert une nouvelle version de l'appli (empreinte des fichiers exposée par `/api/info`), sauf pendant une saisie.
 
 ### Corrigé
 - Mise à jour de l'appli : les fichiers sont servis en « no-cache » et le service worker revalide, pour qu'un proxy ou le navigateur ne serve plus une ancienne version après une mise à jour.

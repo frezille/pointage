@@ -52,7 +52,7 @@ docker exec pointage pointage-noeud --donnees /donnees invite --role responsable
 
 Une fois l'appareil inscrit, « Ajouter à l'écran d'accueil » installe l'appli.
 
-**Mise à jour** : `git pull && docker compose up -d --build`. Le volume `pointage-donnees` est conservé.
+**Mise à jour** : `git pull && docker compose up -d --build`. Le volume `pointage-donnees` est conservé. Les applis ouvertes se rechargent d'elles-mêmes à la synchro suivante (une minute au plus), sauf pendant une saisie.
 
 **Sauvegarde** : `docker exec pointage pointage-noeud --donnees /donnees sauvegarde --vers /donnees/sauvegardes` fait une copie cohérente à chaud du journal et de la clé du nœud. Copie-la ensuite hors de la machine, chiffrée. Sans `noeud.cle`, le journal reste vérifiable, mais le nœud ne peut plus signer d'adhésions.
 
