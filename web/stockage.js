@@ -55,23 +55,54 @@ export async function creerIdentite() {
   return { cle, priv: paire.privateKey };
 }
 
-export async function rejoindre(code, nom) {
+// Inscription d'un nouvel appareil : la clé est créée ici, la route du nœud
+// reçoit la preuve de possession (signature de « <prefixe>:<code> »).
+async function inscrire(route, prefixe, code, champs) {
   const { cle, priv } = await creerIdentite();
   code = code.trim().toUpperCase();
-  const sig = await signer(priv, `adhesion:${code}`);
-  const r = await fetch("/api/adhesion", {
+  const sig = await signer(priv, `${prefixe}:${code}`);
+  const r = await fetch(route, {
     method: "POST",
     headers: { "content-type": "application/json" },
-    body: JSON.stringify({ code, cle, nom, sig }),
+    body: JSON.stringify({ ...champs, code, cle, sig }),
   });
-  const j = await r.json();
-  if (!r.ok) throw new Error(j.erreur || "adhésion refusée");
-  const id = { cle, nom, role: j.role, priv };
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.erreur || `refusé (${r.status})`);
+  const id = { cle, nom: champs.nom, role: j.role, priv };
   await kvSet("identite", id);
   await kvSet("chaine", { seq: -1, prec: null });
-  const info = await (await fetch("/api/info")).json().catch(() => ({}));
-  if (info.noeud) await kvSet("noeud", info.noeud);
+  const info = await infoNoeud();
+  if (info?.noeud) await kvSet("noeud", info.noeud);
   return id;
+}
+
+export const rejoindre = (code, nom) => inscrire("/api/adhesion", "adhesion", code, { nom });
+export const installer = (code, entreprise, nom) =>
+  inscrire("/api/installation", "installation", code, { entreprise, nom });
+
+// Infos publiques du nœud, ou null s'il est injoignable.
+export async function infoNoeud() {
+  try {
+    const r = await fetch("/api/info", { cache: "no-store" });
+    return r.ok ? await r.json() : null;
+  } catch {
+    return null;
+  }
+}
+
+// Invitation créée par un responsable : {code, lien, valide_heures, qr_svg}.
+export async function creerInvitation(role) {
+  const id = await identite();
+  const ts = Date.now();
+  const sig = await signer(id.priv, `POST /api/invitations ${role} ${ts}`);
+  const r = await fetch("/api/invitations", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-pointage-auth": `${id.cle}.${ts}.${sig}` },
+    body: JSON.stringify({ role, url: location.origin }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.erreur || `refusé (${r.status})`);
+  return j;
 }
 
 // Efface tout ce que l'appli garde sur ce téléphone (identité, file, journal).

@@ -3,6 +3,9 @@
 ## Non publié
 
 ### Ajouté
+- Accueil « Créer le nœud » (code d'installation à usage unique affiché dans les logs) ou « Rejoindre » (code, lien ou scan de QR).
+- Onglet « Équipe » : liste des membres, invitations en QR créées par le responsable (requête signée, non rejouable).
+- Format d'invitation v1, indépendant du transport (ADR 0001) : identifiant d'entreprise et clé du pair émetteur dans le lien.
 - Nœud d'entreprise : entité entreprise, membres par invitation, journal en ajout seul d'événements signés Ed25519 et chaînés, heure de réception, commandes `verifier` et `sauvegarde`.
 - PWA de pointage hors ligne : 7 pointages, corrections, oublis, vue semaine, export CSV, chantiers.
 - Déploiement Docker (`docker-compose.yml`, `.env.example`).

@@ -7,7 +7,7 @@ services:
     container_name: pointage
     restart: unless-stopped
     environment:
-      ENTREPRISE: ${ENTREPRISE:-Mon entreprise}
+      ENTREPRISE: ${ENTREPRISE:-}   # vide : l'entreprise se crée depuis l'appli
     volumes:
       - pointage-donnees:/donnees   # journal + clé du nœud : à sauvegarder
     ports:

@@ -42,13 +42,15 @@ Tous les réglages d'installation sont dans `.env`, qui n'est jamais versionné.
 
 **HTTPS obligatoire.** Sur une adresse en `http://` autre que `localhost` (une IP du réseau local par exemple), Chrome bloque la clé de signature et l'adhésion est impossible. Il faut passer par le proxy ou le tunnel HTTPS. La clé est liée à l'adresse de l'appli : un téléphone qui change d'adresse doit être invité de nouveau. Il vaut donc mieux fixer l'adresse définitive avant d'inviter.
 
-Pour l'invitation du premier responsable :
+**Premier démarrage.** Le nœud est vierge et affiche un code d'installation à usage unique dans ses logs (`docker logs pointage`). Ouvre l'appli dans Chrome, choisis « Créer le nœud », puis saisis le nom de l'entreprise, ton prénom et ce code : ton appareil devient responsable. Pour créer l'entreprise sans passer par l'appli, définis `ENTREPRISE` dans `.env` avant le premier démarrage, puis invite le premier responsable en ligne de commande :
 
 ```sh
 docker exec pointage pointage-noeud --donnees /donnees invite --role responsable --url https://pointage.exemple.fr
 ```
 
-Ouvre le lien dans Chrome sur le téléphone, saisis ton prénom, puis « Ajouter à l'écran d'accueil ». Pour un technicien, c'est la même commande avec `--role technicien` (le code est à usage unique et valable 72 h par défaut).
+**Inviter.** Dans l'onglet « Équipe », le responsable choisit « Un technicien » ou « Un responsable ». L'appli affiche un QR, le code et un lien à partager. L'autre appareil scanne le QR (avec l'appareil photo, ou avec « Scanner un QR » dans « Rejoindre »), ou bien saisit le code. Chaque code est à usage unique et valable 72 h. Le format du lien est décrit dans [l'ADR 0001](docs/decisions/0001-format-invitation.md).
+
+Une fois l'appareil inscrit, « Ajouter à l'écran d'accueil » installe l'appli.
 
 **Mise à jour** : `git pull && docker compose up -d --build`. Le volume `pointage-donnees` est conservé.
 

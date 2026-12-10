@@ -59,6 +59,29 @@ pub struct Journal {
     db: Connection,
     cle: SigningKey,
     dossier: std::path::PathBuf,
+    /// Dernier horodatage accepté par appareil pour les requêtes à usage unique.
+    derniers_ts: std::collections::HashMap<String, i64>,
+    /// Essais ratés du code d'installation depuis le démarrage.
+    echecs_installation: u32,
+}
+
+const ALPHABET_CODE: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const ESSAIS_INSTALLATION_MAX: u32 = 10;
+
+/// Code lisible et saisissable à la main : XXXX-XXXX-XXXX, sans caractères ambigus.
+fn generer_code() -> String {
+    aleatoire::<12>()
+        .iter()
+        .enumerate()
+        .flat_map(|(i, b)| {
+            let c = ALPHABET_CODE[*b as usize % ALPHABET_CODE.len()] as char;
+            if i > 0 && i % 4 == 0 {
+                vec!['-', c]
+            } else {
+                vec![c]
+            }
+        })
+        .collect()
 }
 
 impl Journal {
@@ -90,6 +113,7 @@ impl Journal {
                UNIQUE(auteur, seq));
              CREATE TABLE IF NOT EXISTS membres (
                cle TEXT PRIMARY KEY, nom TEXT NOT NULL, role TEXT NOT NULL, depuis INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS reglages (cle TEXT PRIMARY KEY, valeur TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS invitations (
                code_hash TEXT PRIMARY KEY, role TEXT NOT NULL, expire INTEGER NOT NULL, utilisee_par TEXT);
              -- Le journal est en ajout seul : toute modification ou suppression est refusée.
@@ -103,6 +127,8 @@ impl Journal {
             db,
             cle: SigningKey::from_bytes(&graine),
             dossier: dossier.to_path_buf(),
+            derniers_ts: Default::default(),
+            echecs_installation: 0,
         })
     }
 
@@ -137,6 +163,19 @@ impl Journal {
             .to_string())
     }
 
+    /// Identifiant stable de l'entreprise : hash de son tout premier événement
+    /// « entreprise ». Indépendant du nœud et de son adresse (voir ADR 0001).
+    pub fn id_entreprise(&self) -> Result<Option<String>, String> {
+        self.db
+            .query_row(
+                "SELECT hash FROM evenements WHERE type='entreprise' ORDER BY rang LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
     pub fn entreprise(&self) -> Result<Option<String>, String> {
         let charge: Option<String> = self
             .db
@@ -168,19 +207,7 @@ impl Journal {
         if self.entreprise()?.is_none() {
             return Err("lancer d'abord : init --entreprise \"Nom\"".into());
         }
-        const ALPHA: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-        let code: String = aleatoire::<12>()
-            .iter()
-            .enumerate()
-            .flat_map(|(i, b)| {
-                let c = ALPHA[*b as usize % ALPHA.len()] as char;
-                if i > 0 && i % 4 == 0 {
-                    vec!['-', c]
-                } else {
-                    vec![c]
-                }
-            })
-            .collect();
+        let code = generer_code();
         self.db
             .execute(
                 "INSERT INTO invitations (code_hash, role, expire) VALUES (?1, ?2, ?3)",
@@ -238,7 +265,7 @@ impl Journal {
         Ok(role)
     }
 
-    fn role(&self, cle: &str) -> Result<Option<String>, String> {
+    pub fn role(&self, cle: &str) -> Result<Option<String>, String> {
         self.db
             .query_row("SELECT role FROM membres WHERE cle=?1", [cle], |r| r.get(0))
             .optional()
@@ -421,6 +448,82 @@ impl Journal {
         .map_err(|e| e.to_string())
     }
 
+    /// Code d'installation d'un nœud vierge (None une fois l'entreprise créée).
+    /// Il reste le même d'un redémarrage à l'autre, jusqu'à son utilisation.
+    pub fn code_installation(&mut self) -> Result<Option<String>, String> {
+        if self.entreprise()?.is_some() {
+            return Ok(None);
+        }
+        let existant: Option<String> = self
+            .db
+            .query_row(
+                "SELECT valeur FROM reglages WHERE cle='installation'",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+        if let Some(c) = existant {
+            return Ok(Some(c));
+        }
+        let code = generer_code();
+        self.db
+            .execute(
+                "INSERT INTO reglages (cle, valeur) VALUES ('installation', ?1)",
+                [&code],
+            )
+            .map_err(|e| e.to_string())?;
+        Ok(Some(code))
+    }
+
+    /// Crée l'entreprise depuis l'appli : le premier appareil devient responsable.
+    pub fn installer(
+        &mut self,
+        code: &str,
+        entreprise: &str,
+        cle: &str,
+        nom: &str,
+    ) -> Result<(), String> {
+        if self.echecs_installation >= ESSAIS_INSTALLATION_MAX {
+            return Err("trop d'essais : redémarre le nœud pour réessayer".into());
+        }
+        let attendu = self.code_installation()?.ok_or("nœud déjà installé")?;
+        if code.trim().to_uppercase() != attendu {
+            self.echecs_installation += 1;
+            return Err("code d'installation faux".into());
+        }
+        let entreprise = entreprise.trim();
+        let nom = nom.trim();
+        if entreprise.is_empty() || entreprise.len() > 120 || nom.is_empty() || nom.len() > 80 {
+            return Err("nom d'entreprise ou prénom invalide".into());
+        }
+        self.init_entreprise(entreprise)?;
+        self.emettre(
+            "membre",
+            json!({ "cle": cle, "nom": nom, "role": "responsable" }),
+        )?;
+        self.db
+            .execute("DELETE FROM reglages WHERE cle='installation'", [])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    /// Comme authentifier, mais refuse de rejouer une requête : l'horodatage
+    /// doit être strictement supérieur au précédent accepté pour cet appareil.
+    pub fn authentifier_unique(&mut self, entete: &str, quoi: &str) -> Result<String, String> {
+        let cle = self.authentifier(entete, quoi)?;
+        let ts: i64 = entete
+            .split('.')
+            .nth(1)
+            .and_then(|t| t.parse().ok())
+            .unwrap_or(0);
+        if self.derniers_ts.get(&cle).is_some_and(|&d| ts <= d) {
+            return Err("requête déjà utilisée".into());
+        }
+        self.derniers_ts.insert(cle.clone(), ts);
+        Ok(cle)
+    }
+
     /// Copie cohérente (VACUUM INTO) du journal et de la clé du nœud, possible à chaud.
     pub fn sauvegarder(&self, vers: &Path) -> Result<String, String> {
         let stamp = now_ms() / 1000;
@@ -459,5 +562,85 @@ impl Journal {
             chaines.insert(auteur, (seq, e["hash"].as_str().unwrap().to_string()));
         }
         Ok(evs.len())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn journal_vierge() -> (Journal, std::path::PathBuf) {
+        let d =
+            std::env::temp_dir().join(format!("pointage-test-{}", hex::encode(aleatoire::<6>())));
+        std::fs::create_dir_all(&d).unwrap();
+        (Journal::ouvrir(&d).unwrap(), d)
+    }
+
+    fn appareil() -> (SigningKey, String) {
+        let k = SigningKey::from_bytes(&aleatoire::<32>());
+        let pubk = hex::encode(k.verifying_key().to_bytes());
+        (k, pubk)
+    }
+
+    fn entete(k: &SigningKey, cle: &str, quoi: &str, ts: i64) -> String {
+        let sig = hex::encode(k.sign(format!("{quoi} {ts}").as_bytes()).to_bytes());
+        format!("{cle}.{ts}.{sig}")
+    }
+
+    #[test]
+    fn code_installation_stable_puis_consomme() {
+        let (mut j, d) = journal_vierge();
+        let code = j.code_installation().unwrap().unwrap();
+        assert_eq!(j.code_installation().unwrap().unwrap(), code);
+        let (_, cle) = appareil();
+        j.installer(&code.to_lowercase(), "Mon entreprise", &cle, "Alice")
+            .unwrap();
+        assert_eq!(j.entreprise().unwrap().as_deref(), Some("Mon entreprise"));
+        assert_eq!(j.id_entreprise().unwrap().unwrap().len(), 64);
+        assert_eq!(j.role(&cle).unwrap().as_deref(), Some("responsable"));
+        assert!(j.code_installation().unwrap().is_none());
+        assert!(j.installer(&code, "Autre", &cle, "Bob").is_err());
+        assert_eq!(j.verifier_tout().unwrap(), 2);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn installation_bloquee_apres_trop_d_essais() {
+        let (mut j, d) = journal_vierge();
+        let code = j.code_installation().unwrap().unwrap();
+        let (_, cle) = appareil();
+        for _ in 0..ESSAIS_INSTALLATION_MAX {
+            assert!(j.installer("FAUX", "E", &cle, "A").is_err());
+        }
+        assert!(j.installer(&code, "E", &cle, "A").is_err());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn requete_unique_non_rejouable() {
+        let (mut j, d) = journal_vierge();
+        let code = j.code_installation().unwrap().unwrap();
+        let (k, cle) = appareil();
+        j.installer(&code, "E", &cle, "A").unwrap();
+        let t = now_ms();
+        let e1 = entete(&k, &cle, "POST /api/invitations technicien", t);
+        assert!(
+            j.authentifier_unique(&e1, "POST /api/invitations technicien")
+                .is_ok()
+        );
+        assert!(
+            j.authentifier_unique(&e1, "POST /api/invitations technicien")
+                .is_err()
+        );
+        assert!(
+            j.authentifier_unique(&e1, "POST /api/invitations responsable")
+                .is_err()
+        );
+        let e2 = entete(&k, &cle, "POST /api/invitations technicien", t + 1);
+        assert!(
+            j.authentifier_unique(&e2, "POST /api/invitations technicien")
+                .is_ok()
+        );
+        std::fs::remove_dir_all(d).unwrap();
     }
 }

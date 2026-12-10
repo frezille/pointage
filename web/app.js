@@ -282,29 +282,166 @@ function vueChantiers() {
 }
 
 // ---------- adhésion ----------
-function vueAdhesion() {
-  const code = new URLSearchParams(location.hash.slice(1)).get("rejoindre") || "";
-  // Sans contexte sécurisé (HTTPS ou localhost), le navigateur masque crypto.subtle :
-  // pas de clé de signature possible, donc pas d'adhésion.
-  const securise = window.isSecureContext && !!crypto.subtle;
-  return h("section", {}, h("form", { class: "carte", onsubmit: async (e) => {
+// ---------- accueil : créer le nœud ou le rejoindre ----------
+let noeud; // infos publiques du nœud ; null s'il est injoignable
+let accueil = null; // null (choix) | "creer" | "rejoindre"
+
+// Invitation v1 (ADR 0001) : {code, e: id d'entreprise, n: clé du nœud}, lue dans
+// le fragment d'un lien. L'adresse du lien n'est qu'un moyen de joindre un pair.
+function lireInvitation(fragment) {
+  const p = new URLSearchParams(fragment);
+  const code = p.get("rejoindre");
+  return code ? { code, e: p.get("e"), n: p.get("n") } : null;
+}
+const invitationDuLien = () => lireInvitation(location.hash.slice(1));
+const codeDuLien = () => invitationDuLien()?.code || "";
+
+// Un QR d'invitation contient le lien complet ; on accepte aussi un code nu.
+function invitationDepuisQr(texte) {
+  try {
+    const inv = lireInvitation(new URL(texte).hash.slice(1));
+    if (inv) return inv;
+  } catch { /* pas une URL */ }
+  return /^[A-Z0-9]{4}-[A-Z0-9]{4}-[A-Z0-9]{4}$/i.test(texte.trim()) ? { code: texte.trim() } : null;
+}
+
+// Une invitation d'une autre entreprise ne doit pas inscrire l'appareil ici.
+function verifierEntreprise(inv) {
+  if (inv?.e && noeud?.id_entreprise && inv.e !== noeud.id_entreprise)
+    throw new Error("Cette invitation est pour une autre entreprise que ce nœud.");
+}
+
+const scanPossible = () => "BarcodeDetector" in window && !!navigator.mediaDevices?.getUserMedia;
+
+async function scannerQr() {
+  const flux = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
+  const video = h("video", { autoplay: true, playsinline: true, muted: true, class: "camera" });
+  video.srcObject = flux;
+  return new Promise((ok) => {
+    let fini = false;
+    const fermer = (v) => { fini = true; flux.getTracks().forEach((t) => t.stop()); fond.remove(); ok(v); };
+    const fond = h("div", { class: "fond" }, h("div", { class: "feuille" }, h("h2", {}, "Scanner l'invitation"),
+      video, h("button", { class: "secondaire", onclick: () => fermer(null) }, "Annuler")));
+    document.body.append(fond);
+    const detecteur = new BarcodeDetector({ formats: ["qr_code"] });
+    const boucle = async () => {
+      if (fini) return;
+      try {
+        for (const r of await detecteur.detect(video)) {
+          const inv = invitationDepuisQr(r.rawValue);
+          if (inv) return fermer(inv);
+        }
+      } catch { /* image pas encore prête */ }
+      setTimeout(boucle, 300);
+    };
+    video.addEventListener("loadeddata", boucle, { once: true });
+  });
+}
+
+// L'erreur s'affiche dans le formulaire, sans le redessiner : la saisie est gardée.
+async function inscrire(form, f) {
+  form.querySelector(".alerte")?.remove();
+  try {
+    moi = await f();
+    history.replaceState(null, "", location.pathname);
+    message = null;
+    await synchro();
+  } catch (x) {
+    const texte = x.name === "NotSupportedError" ? "Ce navigateur ne gère pas Ed25519 : mets Chrome à jour." : x.message;
+    form.querySelector("h2").after(h("p", { class: "alerte" }, texte));
+  }
+}
+
+function formRejoindre() {
+  let scannee = null;
+  const champCode = h("input", { name: "code", placeholder: "Code d'invitation", value: codeDuLien(), required: true });
+  return h("form", { class: "carte", onsubmit: (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    try {
-      moi = await S.rejoindre(f.get("code"), String(f.get("nom")).trim());
-      history.replaceState(null, "", location.pathname);
-      await synchro();
-    } catch (x) {
-      message = x.name === "NotSupportedError" ? "Ce navigateur ne gère pas Ed25519 : mets Chrome à jour." : x.message;
-      rendre();
-    }
-  } }, h("h2", {}, "Rejoindre l'entreprise"),
-    h("p", { class: "petit" }, "Une clé de signature est créée sur ce téléphone. Elle ne le quitte jamais."),
-    !securise ? h("p", { class: "alerte" }, `Connexion non sécurisée (${location.protocol}//${location.host}) : `
-      + "le navigateur bloque la clé de signature. Ouvre l'appli en HTTPS.") : null,
+    inscrire(e.target, () => {
+      const code = String(f.get("code")).trim();
+      verifierEntreprise([scannee, invitationDuLien()].find((i) => i?.code === code));
+      return S.rejoindre(code, String(f.get("nom")).trim());
+    });
+  } }, h("h2", {}, `Rejoindre ${noeud.entreprise}`),
     h("input", { name: "nom", placeholder: "Ton prénom", required: true }),
-    h("input", { name: "code", placeholder: "Code d'invitation", value: code, required: true }),
-    h("button", { class: "principal", type: "submit", disabled: !securise }, "Rejoindre")));
+    champCode,
+    scanPossible() ? h("button", { class: "gros", type: "button", onclick: async () => {
+      try {
+        scannee = await scannerQr();
+        if (scannee) champCode.value = scannee.code;
+      } catch {
+        message = "Caméra inaccessible : saisis le code à la main.";
+        rendre();
+      }
+    } }, "Scanner un QR") : null,
+    h("button", { class: "principal", type: "submit" }, "Rejoindre"));
+}
+
+function formCreer() {
+  return h("form", { class: "carte", onsubmit: (e) => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    inscrire(e.target, () => S.installer(String(f.get("code")), String(f.get("entreprise")).trim(), String(f.get("nom")).trim()));
+  } }, h("h2", {}, "Créer le nœud"),
+    h("p", { class: "petit" }, "Code d'installation : dans les logs du nœud (docker logs pointage)."),
+    h("input", { name: "entreprise", placeholder: "Nom de l'entreprise", required: true }),
+    h("input", { name: "nom", placeholder: "Ton prénom", required: true }),
+    h("input", { name: "code", placeholder: "Code d'installation", required: true }),
+    h("button", { class: "principal", type: "submit" }, "Créer"));
+}
+
+function vueAccueil() {
+  // Sans contexte sécurisé (HTTPS ou localhost), le navigateur masque crypto.subtle :
+  // pas de clé de signature possible, donc ni création ni adhésion.
+  if (!(window.isSecureContext && crypto.subtle))
+    return h("p", { class: "alerte" }, `Connexion non sécurisée (${location.protocol}//${location.host}) : `
+      + "le navigateur bloque la clé de signature. Ouvre l'appli en HTTPS.");
+  if (noeud === undefined) return h("p", {}, "Connexion au nœud…");
+  if (noeud === null)
+    return h("div", {}, h("p", { class: "alerte" }, "Nœud injoignable."),
+      h("button", { class: "gros", onclick: async () => { noeud = await S.infoNoeud(); rendre(); } }, "Réessayer"));
+  const choix = accueil || (codeDuLien() ? "rejoindre" : null);
+  const retour = h("button", { class: "secondaire", onclick: () => { accueil = null; history.replaceState(null, "", location.pathname); rendre(); } }, "Retour");
+  if (choix === "creer") return h("section", {}, formCreer(), retour);
+  if (choix === "rejoindre") return h("section", {}, formRejoindre(), retour);
+  return h("section", {},
+    h("p", { class: "petit" }, "Une clé de signature est créée sur cet appareil. Elle ne le quitte jamais."),
+    h("button", { class: "principal", disabled: noeud.installe, onclick: () => { accueil = "creer"; rendre(); } }, "Créer le nœud"),
+    noeud.installe ? h("p", { class: "petit" }, `Déjà créé : ${noeud.entreprise}.`) : null,
+    h("button", { class: "gros", disabled: !noeud.installe, onclick: () => { accueil = "rejoindre"; rendre(); } }, "Rejoindre"),
+    !noeud.installe ? h("p", { class: "petit" }, "Pas encore de nœud à rejoindre.") : null);
+}
+
+// ---------- équipe et invitations ----------
+let invitation = null;
+
+function vueEquipe() {
+  const resp = moi.role === "responsable";
+  const carteInvitation = invitation ? h("div", { class: "carte invitation" },
+    h("h3", {}, `Invitation ${invitation.role}`),
+    h("img", { src: `data:image/svg+xml;base64,${btoa(invitation.qr_svg)}`, alt: "QR de l'invitation" }),
+    h("p", { class: "code" }, invitation.code),
+    h("p", { class: "petit" }, `Usage unique, valable ${invitation.valide_heures} h.`),
+    navigator.share ? h("button", { class: "gros", onclick: () => navigator.share({ title: "Invitation Pointage", url: invitation.lien }).catch(() => {}) }, "Partager le lien")
+      : h("button", { class: "gros", onclick: () => navigator.clipboard?.writeText(invitation.lien) }, "Copier le lien"),
+    h("button", { class: "secondaire", onclick: () => { invitation = null; rendre(); } }, "Fermer")) : null;
+  const inviter = (role) => async () => {
+    try {
+      invitation = { role, ...(await S.creerInvitation(role)) };
+      message = null;
+    } catch (x) {
+      message = `Invitation impossible : ${x.message}`;
+    }
+    rendre();
+  };
+  return h("section", {},
+    carteInvitation,
+    resp && !invitation ? h("div", { class: "carte" }, h("h3", {}, "Inviter"),
+      h("button", { class: "gros", onclick: inviter("technicien") }, "Un technicien"),
+      h("button", { class: "gros", onclick: inviter("responsable") }, "Un responsable")) : null,
+    h("ul", { class: "fil" }, membres().map((m) => h("li", {}, h("b", {}, m.nom), ` · ${m.role}`,
+      m.cle === moi.cle ? h("span", { class: "petit" }, " (cet appareil)") : null))));
 }
 
 // Appareil inconnu du nœud : seule issue, repartir de zéro puis rejoindre.
@@ -329,16 +466,20 @@ async function rendre() {
   $("#synchro").className = attente ? "attente" : "";
   if (message) app.append(h("p", { class: "alerte" }, message));
   if (etranger && moi) app.append(vueEtranger());
-  if (!moi) return app.append(vueAdhesion());
-  const onglets = { pointer: "Pointer", semaine: "Semaine", journal: "Journal", chantiers: "Chantiers" };
+  if (!moi) {
+    $("nav").replaceChildren();
+    return app.append(vueAccueil());
+  }
+  const onglets = { pointer: "Pointer", semaine: "Semaine", journal: "Journal", chantiers: "Chantiers", equipe: "Équipe" };
   $("nav").replaceChildren(...Object.entries(onglets).map(([k, l]) =>
     h("button", { class: vue === k ? "actif" : "", onclick: () => { vue = k; rendre(); } }, l)));
-  app.append({ pointer: vuePointer, semaine: vueSemaine, journal: vueJournal, chantiers: vueChantiers }[vue]());
+  app.append({ pointer: vuePointer, semaine: vueSemaine, journal: vueJournal, chantiers: vueChantiers, equipe: vueEquipe }[vue]());
 }
 
 async function demarrer() {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
   moi = await S.identite();
+  if (!moi) noeud = await S.infoNoeud();
   await recharger();
   if (moi) synchro();
   setInterval(() => moi && synchro(), 60_000);

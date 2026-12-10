@@ -71,7 +71,14 @@ async fn main() {
                 Ok(code) => {
                     println!("Code d'invitation ({role}, valable {heures} h) : {code}");
                     if let Some(url) = arg(&args, "--url") {
-                        println!("Lien : {}/#rejoindre={code}", url.trim_end_matches('/'));
+                        let id = j.id_entreprise().ok().flatten().unwrap_or_default();
+                        let lien = lien_invitation(
+                            url.trim_end_matches('/'),
+                            &code,
+                            &id,
+                            &j.cle_publique(),
+                        );
+                        println!("Lien : {lien}");
                     }
                 }
                 Err(e) => eprintln!("Erreur : {e}"),
@@ -97,10 +104,18 @@ async fn main() {
         Some("serve") => {
             let adresse = arg(&args, "--adresse").unwrap_or_else(|| "127.0.0.1:8080".into());
             let web = arg(&args, "--web").unwrap_or_else(|| "./web".into());
+            if let Ok(Some(code)) = j.code_installation() {
+                // Seul secret jamais anonymisé : il faut pouvoir le lire pour installer.
+                log(format_args!(
+                    "nœud vierge : code d'installation {code} (à saisir dans l'appli, « Créer le nœud »)"
+                ));
+            }
             let etat: Etat = Arc::new(Mutex::new(j));
             let app = Router::new()
                 .route("/api/info", get(info))
                 .route("/api/adhesion", post(adhesion))
+                .route("/api/installation", post(installation))
+                .route("/api/invitations", post(inviter))
                 .route("/api/evenements", post(publier).get(lire))
                 .fallback_service(ServeDir::new(web))
                 .layer(middleware::from_fn(journaliser))
@@ -169,8 +184,13 @@ fn auteur_seq(charge: &str) -> (String, String) {
 /// Infos publiques : nom de l'entreprise et clé du nœud.
 async fn info(State(e): State<Etat>) -> Result<Json<Value>, Erreur> {
     let j = e.lock().await;
+    let entreprise = j
+        .entreprise()
+        .map_err(|x| err(StatusCode::INTERNAL_SERVER_ERROR, x))?;
     Ok(Json(json!({
-        "entreprise": j.entreprise().map_err(|x| err(StatusCode::INTERNAL_SERVER_ERROR, x))?,
+        "entreprise": entreprise,
+        "installe": entreprise.is_some(),
+        "id_entreprise": j.id_entreprise().map_err(|x| err(StatusCode::INTERNAL_SERVER_ERROR, x))?,
         "noeud": j.cle_publique(),
         "heure_noeud": now_ms(),
     })))
@@ -203,6 +223,113 @@ async fn adhesion(State(e): State<Etat>, Json(a): Json<Adhesion>) -> Result<Json
         "adhésion acceptée appareil={appareil} rôle={role}"
     ));
     Ok(Json(json!({ "role": role })))
+}
+
+#[derive(Deserialize)]
+struct Installation {
+    code: String,
+    entreprise: String,
+    cle: String,
+    nom: String,
+    /// Signature par la clé de l'appareil de « installation:<code> ».
+    sig: String,
+}
+
+/// Crée l'entreprise sur un nœud vierge ; l'appareil devient responsable.
+async fn installation(
+    State(e): State<Etat>,
+    Json(a): Json<Installation>,
+) -> Result<Json<Value>, Erreur> {
+    let mut j = e.lock().await;
+    let appareil = court(&a.cle);
+    let msg = format!("installation:{}", a.code.trim().to_uppercase());
+    journal::verifier_sig(&a.cle, msg.as_bytes(), &a.sig).map_err(|x| {
+        log(format_args!(
+            "installation refusée appareil={appareil} : {x}"
+        ));
+        err(StatusCode::BAD_REQUEST, x)
+    })?;
+    j.installer(&a.code, &a.entreprise, &a.cle, &a.nom)
+        .map_err(|x| {
+            log(format_args!(
+                "installation refusée appareil={appareil} : {x}"
+            ));
+            err(StatusCode::FORBIDDEN, x)
+        })?;
+    log(format_args!(
+        "installation faite, responsable appareil={appareil}"
+    ));
+    Ok(Json(json!({ "role": "responsable" })))
+}
+
+#[derive(Deserialize)]
+struct DemandeInvitation {
+    role: String,
+    /// Adresse publique de l'appli, telle que le téléphone du responsable la voit.
+    url: String,
+}
+
+/// Une adresse d'appli acceptable dans un lien d'invitation : HTTPS, ou local pour le dev.
+fn url_appli_valide(url: &str) -> bool {
+    let local = url.starts_with("http://localhost") || url.starts_with("http://127.0.0.1");
+    (url.starts_with("https://") || local)
+        && url.len() <= 200
+        && !url.contains(['#', '?', ' ', '"', '<', '>'])
+}
+
+/// Lien d'invitation, format v1 (ADR 0001) : l'adresse n'est qu'un moyen de joindre
+/// un pair ; ce qui identifie l'invitation est dans le fragment (jamais envoyé au serveur).
+fn lien_invitation(url: &str, code: &str, id_entreprise: &str, cle_noeud: &str) -> String {
+    format!("{url}/#rejoindre={code}&e={id_entreprise}&n={cle_noeud}&v=1")
+}
+
+/// Invitation créée depuis l'appli par un responsable : code, lien et QR du lien.
+async fn inviter(
+    State(e): State<Etat>,
+    h: HeaderMap,
+    Json(d): Json<DemandeInvitation>,
+) -> Result<Json<Value>, Erreur> {
+    let mut j = e.lock().await;
+    let auth = h
+        .get("x-pointage-auth")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "authentification manquante"))?;
+    let cle = j
+        .authentifier_unique(auth, &format!("POST /api/invitations {}", d.role))
+        .map_err(|x| err(StatusCode::UNAUTHORIZED, x))?;
+    if j.role(&cle).ok().flatten().as_deref() != Some("responsable") {
+        return Err(err(StatusCode::FORBIDDEN, "réservé au responsable"));
+    }
+    let url = d.url.trim_end_matches('/');
+    if !url_appli_valide(url) {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "adresse de l'appli invalide (HTTPS requis)",
+        ));
+    }
+    const HEURES: i64 = 72;
+    let code = j
+        .creer_invitation(&d.role, HEURES)
+        .map_err(|x| err(StatusCode::BAD_REQUEST, x))?;
+    let id = j
+        .id_entreprise()
+        .ok()
+        .flatten()
+        .ok_or_else(|| err(StatusCode::INTERNAL_SERVER_ERROR, "entreprise absente"))?;
+    let lien = lien_invitation(url, &code, &id, &j.cle_publique());
+    let qr = qrcode::QrCode::new(lien.as_bytes())
+        .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "QR impossible"))?
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(240, 240)
+        .build();
+    log(format_args!(
+        "invitation créée par appareil={} rôle={}",
+        court(&cle),
+        d.role
+    ));
+    Ok(Json(
+        json!({ "code": code, "lien": lien, "valide_heures": HEURES, "qr_svg": qr }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -268,6 +395,24 @@ async fn lire(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn url_appli_https_ou_locale_seulement() {
+        assert!(url_appli_valide("https://pointage.exemple.fr"));
+        assert!(url_appli_valide("http://localhost:8080"));
+        assert!(!url_appli_valide("http://192.0.2.10:8080"));
+        assert!(!url_appli_valide("https://exemple.fr/#rejoindre=X"));
+        assert!(!url_appli_valide("javascript:alert(1)"));
+    }
+
+    #[test]
+    fn lien_invitation_porte_entreprise_et_noeud_dans_le_fragment() {
+        let l = lien_invitation("https://pointage.exemple.fr", "AAAA-BBBB-CCCC", "e1", "n1");
+        assert_eq!(
+            l,
+            "https://pointage.exemple.fr/#rejoindre=AAAA-BBBB-CCCC&e=e1&n=n1&v=1"
+        );
+    }
 
     #[test]
     fn court_tronque_sans_paniquer() {
