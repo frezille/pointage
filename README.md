@@ -66,7 +66,7 @@ Une fois l'appareil inscrit, « Ajouter à l'écran d'accueil » installe l'appl
 
 ### Variante VPS sans Docker
 
-`deploiement/Caddyfile` et `deploiement/pointage-noeud.service` servent au cas d'un VPS avec Caddy et systemd : `cargo build --release` dans `node/`, puis lancer le binaire avec `--donnees /var/lib/pointage serve --web ./web`.
+`deploiement/Caddyfile` et `deploiement/pointage-noeud.service` servent au cas d'un VPS avec Caddy et systemd : `cargo build --release -p pointage-noeud` à la racine du dépôt, puis lancer `target/release/pointage-noeud` avec `--donnees /var/lib/pointage serve --web ./web`.
 
 ## Développement
 

@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### Modifié
+- Le journal (format, signatures, admission, SQLite) devient la bibliothèque `pointage-core` (dossier `core/`), partagée par le nœud et bientôt par l'appli Android. Espace de travail Cargo à la racine ; binaire dans `target/release/`. Aucun changement de comportement ni de format.
+
 ### Décisions
 - ADR 0003 : types d'événements extensibles (admission en deux étages, types inconnus archivés et relayés) et pointage en saisie manuelle `pointage.journee`. Pas encore implémenté.
 - ADR 0004 : appli Android en Kotlin et Jetpack Compose, cœur Rust partagé avec le nœud via UniFFI, Iroh 1.0.

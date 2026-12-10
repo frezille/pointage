@@ -1,5 +1,5 @@
 # Build
-node/target/
+target/
 
 # Données d'un nœud : jamais versionnées
 donnees/

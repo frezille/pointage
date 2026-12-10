@@ -4,8 +4,6 @@
 //! Le nœud ne modifie jamais un événement : il vérifie, horodate la réception
 //! et stocke. Il sert aussi la PWA.
 
-mod journal;
-
 use axum::{
     Json, Router,
     extract::{Query, Request, State},
@@ -14,7 +12,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use journal::{Journal, now_ms};
+use pointage_core::journal::{self, Journal, now_ms};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc, time::Instant};

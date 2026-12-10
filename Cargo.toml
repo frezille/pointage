@@ -1,0 +1,5 @@
+# Espace de travail : le cœur partagé (journal, signatures, admission) et le nœud.
+# Le cœur sera aussi embarqué dans l'appli Android (ADR 0004).
+[workspace]
+resolver = "3"
+members = ["core", "node"]
