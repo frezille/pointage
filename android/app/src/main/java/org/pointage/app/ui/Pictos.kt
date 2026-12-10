@@ -1,0 +1,27 @@
+package org.pointage.app.ui
+
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.unit.dp
+
+/** Pictogrammes des maquettes, dessinés à la main : pas de bibliothèque d'icônes. */
+object Pictos {
+    private fun trait(chemin: String) = ImageVector.Builder(
+        defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f,
+    ).addPath(
+        pathData = PathParser().parsePathString(chemin).toNodes(),
+        stroke = SolidColor(Color.Black), strokeLineWidth = 2.2f,
+        strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round,
+    ).build()
+
+    val retour = trait("M15 5l-7 7 7 7")
+    val plus = trait("M12 5v14M5 12h14")
+    val horloge = trait("M12 3.5a8.5 8.5 0 1 0 0.01 0M12 7.5V12l3 2")
+    val chat = trait("M4 5h16v11H9l-5 4z")
+    val semaine = trait("M4 5h16v15H4zM4 10h16M9 3v4M15 3v4")
+    val synchro = trait("M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5")
+}

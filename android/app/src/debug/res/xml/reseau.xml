@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Version de test (debug) seulement : HTTP permis pour joindre le nœud sur le
+     réseau local. Les événements restent signés ; la lecture passe en clair. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

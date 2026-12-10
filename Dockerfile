@@ -5,7 +5,10 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY core/Cargo.toml core/
 COPY node/Cargo.toml node/
-RUN mkdir core/src node/src && touch core/src/lib.rs && echo 'fn main(){}' > node/src/main.rs \
+# ffi/ (pont Android) est membre de l'espace de travail mais n'entre pas dans l'image.
+COPY ffi/Cargo.toml ffi/
+RUN mkdir core/src node/src ffi/src && touch core/src/lib.rs ffi/src/lib.rs ffi/uniffi-bindgen.rs \
+    && echo 'fn main(){}' > node/src/main.rs \
     && cargo build --release -p pointage-noeud && rm -rf core/src node/src
 COPY core/src core/src
 COPY node/src node/src

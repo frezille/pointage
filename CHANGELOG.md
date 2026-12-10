@@ -2,6 +2,10 @@
 
 ## Non publié
 
+### Ajouté (ADR 0005)
+- Appli Android (`android/`, debug) : rejoindre par lien ou code, liste des chantiers (création par le responsable), fil du chantier, saisie et correction d'une journée, semaine. Messages et photos plus tard.
+- Pont UniFFI `pointage-ffi` (`ffi/`) ; le cœur sait rejoindre une entreprise par le nœud, recevoir l'historique, suivre les envois confirmés et calculer les journées effectives.
+
 ### Ajouté (ADR 0003)
 - Admission en deux étages : règles communes à tout événement, puis règles du type s'il est connu. Un type inconnu venant d'un responsable ou d'un technicien est archivé et relayé ; il ne crée aucun droit. Champ `apercu` de repli.
 - Type `pointage.journee` : journée saisie à la main (départ, retour, trajets, pause), temps sur site calculé, une par jour et par chantier, corrigeable (`remplace`) ou annulable.

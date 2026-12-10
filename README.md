@@ -80,6 +80,18 @@ node tests/heures.test.mjs                               # calcul des heures
 
 `localhost` compte comme contexte sécurisé. Ailleurs, la PWA a besoin de HTTPS pour la clé et le hors ligne.
 
+## Appli Android (en cours, debug seulement)
+
+Prérequis : SDK Android (plateforme 37, NDK 30.0.16248370), Rust avec les cibles `aarch64-linux-android` et `armv7-linux-androideabi`, `cargo-ndk`, JDK 17 ou plus.
+
+```sh
+echo "sdk.dir=$HOME/Android/Sdk" > android/local.properties
+cd android && ./gradlew assembleDebug        # compile aussi le cœur Rust (cargo-ndk) et les liaisons UniFFI
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+Téléphone en mode développeur (débogage USB ou Wi-Fi). Pour rejoindre : créer une invitation dans la PWA (onglet Équipe), coller le lien ou le code dans l'appli. L'appli native ne passe pas un proxy d'authentification : en debug, donner l'adresse locale du nœud (HTTP autorisé en debug seulement).
+
 ## Contribuer
 
 Les règles du projet sont dans [CLAUDE.md](CLAUDE.md) : branches `develop` et `feat/…`, Conventional Commits, `scripts/check.sh` avant chaque commit, et aucun réglage propre à une installation dans le dépôt. Pour activer les hooks : `git config core.hooksPath .githooks` (il faut aussi [gitleaks](https://github.com/gitleaks/gitleaks)).

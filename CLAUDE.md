@@ -11,6 +11,8 @@ Pointage est une application libre de terrain pour les PME de maintenance : chaq
 Étape 0 (en cours) : le nœud d'entreprise et le pointage.
 
     core/         cœur Rust partagé (pointage-core) : format du journal, signatures, admission, SQLite
+    ffi/          pont UniFFI (pointage-ffi) : expose core/ à Kotlin
+    android/      appli Android (Kotlin, Compose) : rejoindre, chantiers, fil, saisie, semaine
     node/         nœud d'entreprise (Rust, axum) : sert l'API et la PWA, s'appuie sur core/
     web/          PWA Android (JS sans framework, sans build) : pointage hors ligne, semaine, export
     tests/        tests du calcul des heures (Node)
