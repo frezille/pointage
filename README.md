@@ -24,29 +24,33 @@ Pas encore fait : photos et documents, invitation par QR, récap hebdo signé et
 
 Le texte JSON est signé tel quel (champ `charge`), et son hash SHA-256 sert d'identifiant. Il n'y a pas de canonicalisation à gérer. Types : `entreprise`, `membre` (émis par le nœud seulement), `canal.creation`, `canal.cloture`, `canal.reouverture`, `pointage`, `correction`, `oubli`.
 
-## Déploiement sur la VM du NAS (Docker / Portainer)
+## Déploiement Docker
 
-Il faut Docker et Compose sur la VM, ainsi qu'un tunnel (Cloudflare Tunnel ou équivalent) qui expose un sous-domaine en HTTPS. Le HTTPS est obligatoire pour que la PWA garde sa clé et fonctionne hors ligne.
+Il faut Docker et Compose sur la machine, et un proxy ou un tunnel qui expose le nœud en HTTPS. La PWA a besoin du HTTPS pour garder sa clé et fonctionner hors ligne.
 
 ```sh
-git clone https://github.com/ProtoGulix/pointage && cd pointage
-# Éditer docker-compose.yml : ENTREPRISE (nom), et le réseau du tunnel si besoin
+git clone <url-du-depot> pointage && cd pointage
+cp .env.example .env      # puis adapter : nom de l'entreprise, port, réseau éventuel
 docker compose up -d --build
 ```
 
-Le nœud écoute sur le port 8080 du conteneur. Fais pointer le tunnel vers `http://<ip-de-la-vm>:8080`, ou vers `http://pointage:8080` si le tunnel tourne en conteneur sur le même réseau Docker (voir les commentaires du compose). La stack apparaît ensuite dans Portainer.
+Tous les réglages d'installation sont dans `.env`, qui n'est jamais versionné.
 
-Pour ton invitation de responsable :
+- `ENTREPRISE` : le nom de l'entreprise, lu seulement au premier démarrage.
+- `POINTAGE_ADRESSE` et `POINTAGE_PORT` : où le nœud est publié sur l'hôte (`127.0.0.1:8080` par défaut). Change le port s'il est déjà pris.
+- `COMPOSE_FILE` et `POINTAGE_RESEAU` (optionnels) : rattachent le nœud au réseau Docker d'un tunnel ou d'un proxy en conteneur, qui le joint alors sur `http://pointage:8080`.
+
+Pour l'invitation du premier responsable :
 
 ```sh
-docker exec pointage pointage-noeud --donnees /donnees invite --role responsable --url https://pointage.ton-domaine.fr
+docker exec pointage pointage-noeud --donnees /donnees invite --role responsable --url https://pointage.exemple.fr
 ```
 
-Ouvre le lien dans Chrome sur le téléphone, saisis ton prénom, puis « Ajouter à l'écran d'accueil ». Pour inviter un technicien, c'est la même commande avec `--role technicien` (le code est à usage unique et valable 72 h par défaut).
+Ouvre le lien dans Chrome sur le téléphone, saisis ton prénom, puis « Ajouter à l'écran d'accueil ». Pour un technicien, c'est la même commande avec `--role technicien` (le code est à usage unique et valable 72 h par défaut).
 
 **Mise à jour** : `git pull && docker compose up -d --build`. Le volume `pointage-donnees` est conservé.
 
-**Sauvegarde** : `docker exec pointage pointage-noeud --donnees /donnees sauvegarde --vers /donnees/sauvegardes` fait une copie cohérente à chaud du journal et de la clé du nœud. Copie ensuite ce dossier hors du NAS, chiffré. Sans `noeud.cle`, le journal reste vérifiable, mais le nœud ne peut plus signer d'adhésions.
+**Sauvegarde** : `docker exec pointage pointage-noeud --donnees /donnees sauvegarde --vers /donnees/sauvegardes` fait une copie cohérente à chaud du journal et de la clé du nœud. Copie-la ensuite hors de la machine, chiffrée. Sans `noeud.cle`, le journal reste vérifiable, mais le nœud ne peut plus signer d'adhésions.
 
 **Vérification d'intégrité** : `docker exec pointage pointage-noeud --donnees /donnees verifier`.
 
@@ -64,3 +68,7 @@ node tests/heures.test.mjs                               # calcul des heures
 ```
 
 `localhost` compte comme contexte sécurisé. Ailleurs, la PWA a besoin de HTTPS pour la clé et le hors ligne.
+
+## Contribuer
+
+Les règles du projet sont dans [CLAUDE.md](CLAUDE.md) : branches `develop` et `feat/…`, Conventional Commits, `scripts/check.sh` avant chaque commit, et aucun réglage propre à une installation dans le dépôt. Pour activer les hooks : `git config core.hooksPath .githooks` (il faut aussi [gitleaks](https://github.com/gitleaks/gitleaks)).

@@ -1,0 +1,11 @@
+# Optionnel : rattache le nœud à un réseau Docker existant (celui d'un tunnel ou d'un
+# reverse proxy en conteneur), qui joint alors le nœud sur http://pointage:8080.
+# Activé depuis .env : COMPOSE_FILE=docker-compose.yml:docker-compose.reseau.yml
+services:
+  pointage:
+    networks: [default, externe]
+
+networks:
+  externe:
+    name: ${POINTAGE_RESEAU:?définir POINTAGE_RESEAU dans .env}
+    external: true

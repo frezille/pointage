@@ -1,0 +1,9 @@
+# État d'avancement
+
+Étape en cours : 0, nœud d'entreprise + pointage.
+
+- Fait : nœud (journal signé, entreprise, membres, invitations), PWA de pointage, Docker, règles du projet.
+- Testé : calcul des heures (tests/), parcours complet dans Chrome headless, image Docker d'exécution.
+- NON VÉRIFIÉ : compilation dans Docker de bout en bout, usage sur un vrai téléphone Android.
+- Ouvert : licence à choisir ; identifiants français ou anglais (docs/backlog/identifiants-anglais.md).
+- Prochaine action : premier déploiement réel, puis une semaine de pointage en usage réel.

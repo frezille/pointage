@@ -1,4 +1,20 @@
+# Build
 node/target/
+
+# Données d'un nœud : jamais versionnées
 donnees/
-*.sqlite*
+*.sqlite
+*.sqlite-*
 noeud.cle
+
+# Environnements et secrets : jamais versionnés
+.env
+.env.*
+!.env.example
+
+# Matériel réel (exports, captures avec données, documents clients) : jamais publié
+private/
+
+# Claude Code local
+.claude/settings.local.json
+.claude/worktrees/

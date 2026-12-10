@@ -1,5 +1,5 @@
-# Stack du nœud d'entreprise. Utilisable telle quelle avec `docker compose up -d --build`
-# ou collée dans Portainer (Stacks > Add stack) une fois l'image construite.
+# Stack du nœud d'entreprise : `cp .env.example .env`, adapter, puis `docker compose up -d --build`.
+# Aucune valeur propre à une installation ici : tout passe par .env (non versionné).
 services:
   pointage:
     build: .
@@ -7,18 +7,11 @@ services:
     container_name: pointage
     restart: unless-stopped
     environment:
-      ENTREPRISE: "Nom de l'entreprise"   # utilisé seulement au tout premier démarrage
+      ENTREPRISE: ${ENTREPRISE:-Mon entreprise}
     volumes:
-      - pointage-donnees:/donnees          # journal + clé du nœud : à sauvegarder
+      - pointage-donnees:/donnees   # journal + clé du nœud : à sauvegarder
     ports:
-      - "8080:8080"                        # à retirer si le tunnel est sur le même réseau Docker
-    # Si ton tunnel (cloudflared, etc.) tourne dans un conteneur, mets-les sur le même
-    # réseau et pointe le tunnel vers http://pointage:8080 :
-    # networks: [tunnel]
+      - "${POINTAGE_ADRESSE:-127.0.0.1}:${POINTAGE_PORT:-8080}:8080"
 
 volumes:
   pointage-donnees:
-
-# networks:
-#   tunnel:
-#     external: true

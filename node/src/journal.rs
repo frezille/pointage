@@ -20,7 +20,9 @@ pub fn now_ms() -> i64 {
 
 fn aleatoire<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
-    std::fs::File::open("/dev/urandom").and_then(|mut f| f.read_exact(&mut b)).expect("/dev/urandom");
+    std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| f.read_exact(&mut b))
+        .expect("/dev/urandom");
     b
 }
 
@@ -29,14 +31,28 @@ pub fn sha256_hex(b: &[u8]) -> String {
 }
 
 pub fn verifier_sig(cle_hex: &str, msg: &[u8], sig_hex: &str) -> Result<(), String> {
-    let cle: [u8; 32] = hex::decode(cle_hex).ok().and_then(|v| v.try_into().ok()).ok_or("clé invalide")?;
-    let sig: [u8; 64] = hex::decode(sig_hex).ok().and_then(|v| v.try_into().ok()).ok_or("signature mal formée")?;
+    let cle: [u8; 32] = hex::decode(cle_hex)
+        .ok()
+        .and_then(|v| v.try_into().ok())
+        .ok_or("clé invalide")?;
+    let sig: [u8; 64] = hex::decode(sig_hex)
+        .ok()
+        .and_then(|v| v.try_into().ok())
+        .ok_or("signature mal formée")?;
     let vk = VerifyingKey::from_bytes(&cle).map_err(|_| "clé invalide")?;
-    vk.verify_strict(msg, &Signature::from_bytes(&sig)).map_err(|_| "signature invalide".to_string())
+    vk.verify_strict(msg, &Signature::from_bytes(&sig))
+        .map_err(|_| "signature invalide".to_string())
 }
 
-pub const POINTAGES: [&str; 7] =
-    ["depart", "arrivee_site", "debut_pause", "fin_pause", "fin_travail", "depart_site", "arrivee"];
+pub const POINTAGES: [&str; 7] = [
+    "depart",
+    "arrivee_site",
+    "debut_pause",
+    "fin_pause",
+    "fin_travail",
+    "depart_site",
+    "arrivee",
+];
 const LIEUX: [&str; 4] = ["atelier", "domicile", "chantier", "autre"];
 
 pub struct Journal {
@@ -49,14 +65,18 @@ impl Journal {
     pub fn ouvrir(dossier: &Path) -> Result<Self, String> {
         let chemin_cle = dossier.join("noeud.cle");
         let graine: [u8; 32] = if chemin_cle.exists() {
-            std::fs::read(&chemin_cle).map_err(|e| e.to_string())?.try_into().map_err(|_| "noeud.cle corrompue")?
+            std::fs::read(&chemin_cle)
+                .map_err(|e| e.to_string())?
+                .try_into()
+                .map_err(|_| "noeud.cle corrompue")?
         } else {
             let g = aleatoire::<32>();
             std::fs::write(&chemin_cle, g).map_err(|e| e.to_string())?;
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;
-                let _ = std::fs::set_permissions(&chemin_cle, std::fs::Permissions::from_mode(0o600));
+                let _ =
+                    std::fs::set_permissions(&chemin_cle, std::fs::Permissions::from_mode(0o600));
             }
             g
         };
@@ -79,7 +99,11 @@ impl Journal {
                BEGIN SELECT RAISE(ABORT, 'journal en ajout seul'); END;",
         )
         .map_err(|e| e.to_string())?;
-        Ok(Self { db, cle: SigningKey::from_bytes(&graine), dossier: dossier.to_path_buf() })
+        Ok(Self {
+            db,
+            cle: SigningKey::from_bytes(&graine),
+            dossier: dossier.to_path_buf(),
+        })
     }
 
     pub fn cle_publique(&self) -> String {
@@ -107,7 +131,10 @@ impl Journal {
         let charge = json!({"v":1,"auteur":auteur,"seq":seq,"prec":prec,"ts":now_ms(),"type":type_,"corps":corps})
             .to_string();
         let sig = hex::encode(self.cle.sign(charge.as_bytes()).to_bytes());
-        Ok(self.ajouter(&charge, &sig)?["hash"].as_str().unwrap().to_string())
+        Ok(self.ajouter(&charge, &sig)?["hash"]
+            .as_str()
+            .unwrap()
+            .to_string())
     }
 
     pub fn entreprise(&self) -> Result<Option<String>, String> {
@@ -120,7 +147,11 @@ impl Journal {
             )
             .optional()
             .map_err(|e| e.to_string())?;
-        Ok(charge.and_then(|c| serde_json::from_str::<Value>(&c).ok()?["corps"]["nom"].as_str().map(String::from)))
+        Ok(charge.and_then(|c| {
+            serde_json::from_str::<Value>(&c).ok()?["corps"]["nom"]
+                .as_str()
+                .map(String::from)
+        }))
     }
 
     pub fn init_entreprise(&mut self, nom: &str) -> Result<String, String> {
@@ -143,34 +174,53 @@ impl Journal {
             .enumerate()
             .flat_map(|(i, b)| {
                 let c = ALPHA[*b as usize % ALPHA.len()] as char;
-                if i > 0 && i % 4 == 0 { vec!['-', c] } else { vec![c] }
+                if i > 0 && i % 4 == 0 {
+                    vec!['-', c]
+                } else {
+                    vec![c]
+                }
             })
             .collect();
         self.db
             .execute(
                 "INSERT INTO invitations (code_hash, role, expire) VALUES (?1, ?2, ?3)",
-                params![sha256_hex(code.as_bytes()), role, now_ms() + heures * 3_600_000],
+                params![
+                    sha256_hex(code.as_bytes()),
+                    role,
+                    now_ms() + heures * 3_600_000
+                ],
             )
             .map_err(|e| e.to_string())?;
         Ok(code)
     }
 
-    pub fn consommer_invitation(&mut self, code: &str, cle: &str, nom: &str) -> Result<String, String> {
+    pub fn consommer_invitation(
+        &mut self,
+        code: &str,
+        cle: &str,
+        nom: &str,
+    ) -> Result<String, String> {
         if nom.is_empty() || nom.len() > 80 {
             return Err("nom invalide".into());
         }
         let h = sha256_hex(code.trim().to_uppercase().as_bytes());
         let inv: Option<(String, i64, Option<String>)> = self
             .db
-            .query_row("SELECT role, expire, utilisee_par FROM invitations WHERE code_hash=?1", [&h], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-            })
+            .query_row(
+                "SELECT role, expire, utilisee_par FROM invitations WHERE code_hash=?1",
+                [&h],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
             .optional()
             .map_err(|e| e.to_string())?;
         let (role, expire, utilisee) = inv.ok_or("code d'invitation inconnu")?;
         if let Some(par) = utilisee {
             // Rejouer la même adhésion (réseau coupé au mauvais moment) est sans effet.
-            return if par == cle { Ok(role) } else { Err("code déjà utilisé".into()) };
+            return if par == cle {
+                Ok(role)
+            } else {
+                Err("code déjà utilisé".into())
+            };
         }
         if expire < now_ms() {
             return Err("code expiré".into());
@@ -180,7 +230,10 @@ impl Journal {
         }
         self.emettre("membre", json!({ "cle": cle, "nom": nom, "role": role }))?;
         self.db
-            .execute("UPDATE invitations SET utilisee_par=?1 WHERE code_hash=?2", params![cle, h])
+            .execute(
+                "UPDATE invitations SET utilisee_par=?1 WHERE code_hash=?2",
+                params![cle, h],
+            )
             .map_err(|e| e.to_string())?;
         Ok(role)
     }
@@ -195,7 +248,9 @@ impl Journal {
     fn charge_de(&self, hash: &str) -> Result<Option<Value>, String> {
         let c: Option<String> = self
             .db
-            .query_row("SELECT charge FROM evenements WHERE hash=?1", [hash], |r| r.get(0))
+            .query_row("SELECT charge FROM evenements WHERE hash=?1", [hash], |r| {
+                r.get(0)
+            })
             .optional()
             .map_err(|e| e.to_string())?;
         Ok(c.and_then(|c| serde_json::from_str(&c).ok()))
@@ -206,9 +261,11 @@ impl Journal {
         let hash = sha256_hex(charge.as_bytes());
         if let Some((rang, recu)) = self
             .db
-            .query_row("SELECT rang, recu_le FROM evenements WHERE hash=?1", [&hash], |r| {
-                Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))
-            })
+            .query_row(
+                "SELECT rang, recu_le FROM evenements WHERE hash=?1",
+                [&hash],
+                |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?)),
+            )
             .optional()
             .map_err(|e| e.to_string())?
         {
@@ -234,7 +291,9 @@ impl Journal {
             None => (0, Value::Null),
         };
         if seq != seq_attendu || ev["prec"] != prec_attendu {
-            return Err(format!("chaîne rompue pour {auteur} : seq {seq} reçu, {seq_attendu} attendu"));
+            return Err(format!(
+                "chaîne rompue pour {auteur} : seq {seq} reçu, {seq_attendu} attendu"
+            ));
         }
 
         let est_noeud = auteur == self.cle_publique();
@@ -273,7 +332,9 @@ impl Journal {
                 }
             }
             "correction" if role.is_some() => {
-                let orig = self.charge_de(corps["ref"].as_str().unwrap_or(""))?.ok_or("correction : original inconnu")?;
+                let orig = self
+                    .charge_de(corps["ref"].as_str().unwrap_or(""))?
+                    .ok_or("correction : original inconnu")?;
                 if orig["type"] != "pointage" {
                     return Err("correction : l'original n'est pas un pointage".into());
                 }
@@ -312,7 +373,12 @@ impl Journal {
             self.db
                 .execute(
                     "INSERT INTO membres (cle, nom, role, depuis) VALUES (?1, ?2, ?3, ?4)",
-                    params![corps["cle"].as_str(), corps["nom"].as_str(), corps["role"].as_str(), recu_le],
+                    params![
+                        corps["cle"].as_str(),
+                        corps["nom"].as_str(),
+                        corps["role"].as_str(),
+                        recu_le
+                    ],
                 )
                 .map_err(|e| e.to_string())?;
         }
@@ -322,10 +388,14 @@ impl Journal {
     /// En-tête X-Pointage-Auth : "<clé>.<ts ms>.<sig de '<quoi> <ts>'>".
     pub fn authentifier(&self, entete: &str, quoi: &str) -> Result<String, String> {
         let p: Vec<&str> = entete.split('.').collect();
-        let [cle, ts, sig] = p[..] else { return Err("en-tête mal formé".into()) };
+        let [cle, ts, sig] = p[..] else {
+            return Err("en-tête mal formé".into());
+        };
         let t: i64 = ts.parse().map_err(|_| "horodatage invalide")?;
         if (now_ms() - t).abs() > 10 * 60_000 {
-            return Err("requête trop ancienne ou horloge du téléphone décalée de plus de 10 min".into());
+            return Err(
+                "requête trop ancienne ou horloge du téléphone décalée de plus de 10 min".into(),
+            );
         }
         verifier_sig(cle, format!("{quoi} {t}").as_bytes(), sig)?;
         if cle != self.cle_publique() && self.role(cle)?.is_none() {
@@ -340,9 +410,11 @@ impl Journal {
             .prepare("SELECT rang, hash, charge, sig, recu_le FROM evenements WHERE rang > ?1 ORDER BY rang")
             .map_err(|e| e.to_string())?;
         st.query_map([rang], |r| {
-            Ok(json!({ "rang": r.get::<_, i64>(0)?, "hash": r.get::<_, String>(1)?,
+            Ok(
+                json!({ "rang": r.get::<_, i64>(0)?, "hash": r.get::<_, String>(1)?,
                        "charge": r.get::<_, String>(2)?, "sig": r.get::<_, String>(3)?,
-                       "recu_le": r.get::<_, i64>(4)? }))
+                       "recu_le": r.get::<_, i64>(4)? }),
+            )
         })
         .map_err(|e| e.to_string())?
         .collect::<Result<_, _>>()
@@ -358,7 +430,8 @@ impl Journal {
         self.db
             .execute("VACUUM INTO ?1", [cible.to_string_lossy()])
             .map_err(|e| e.to_string())?;
-        std::fs::copy(self.dossier.join("noeud.cle"), rep.join("noeud.cle")).map_err(|e| e.to_string())?;
+        std::fs::copy(self.dossier.join("noeud.cle"), rep.join("noeud.cle"))
+            .map_err(|e| e.to_string())?;
         Ok(rep.to_string_lossy().into_owned())
     }
 

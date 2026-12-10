@@ -1,0 +1,16 @@
+#!/usr/bin/env sh
+# 1. Push vers main réservé aux versions : POINTAGE_RELEASE=1 git push origin main.
+# 2. Tout l'historique passe gitleaks avant de quitter la machine.
+while read -r local_ref local_sha remote_ref remote_sha; do
+  if [ "$remote_ref" = "refs/heads/main" ] && [ "${POINTAGE_RELEASE:-}" != 1 ]; then
+    echo "Push vers main refusé : main ne reçoit que des versions livrables." >&2
+    echo "Publication d'une version validée : POINTAGE_RELEASE=1 git push origin main" >&2
+    exit 1
+  fi
+done
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --no-banner --redact . || { echo "gitleaks : fuite possible, push annulé." >&2; exit 1; }
+else
+  echo "gitleaks absent : installe-le (https://github.com/gitleaks/gitleaks), push annulé." >&2
+  exit 1
+fi

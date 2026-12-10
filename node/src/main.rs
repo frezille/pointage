@@ -33,7 +33,9 @@ fn err(code: StatusCode, msg: impl Into<String>) -> Erreur {
 }
 
 fn arg(args: &[String], nom: &str) -> Option<String> {
-    args.iter().position(|a| a == nom).and_then(|i| args.get(i + 1).cloned())
+    args.iter()
+        .position(|a| a == nom)
+        .and_then(|i| args.get(i + 1).cloned())
 }
 
 #[tokio::main]
@@ -43,18 +45,27 @@ async fn main() {
     std::fs::create_dir_all(&donnees).expect("création du dossier de données");
     let mut j = Journal::ouvrir(&donnees).expect("ouverture du journal");
 
-    let commande = args.iter().skip(1).map(String::as_str).find(|a| ["init", "invite", "verifier", "sauvegarde", "serve"].contains(a));
+    let commande = args
+        .iter()
+        .skip(1)
+        .map(String::as_str)
+        .find(|a| ["init", "invite", "verifier", "sauvegarde", "serve"].contains(a));
     match commande {
         Some("init") => {
             let nom = arg(&args, "--entreprise").expect("--entreprise \"Nom\" requis");
             match j.init_entreprise(&nom) {
-                Ok(h) => println!("Entreprise « {nom} » créée (événement {h}).\nClé du nœud : {}", j.cle_publique()),
+                Ok(h) => println!(
+                    "Entreprise « {nom} » créée (événement {h}).\nClé du nœud : {}",
+                    j.cle_publique()
+                ),
                 Err(e) => eprintln!("Erreur : {e}"),
             }
         }
         Some("invite") => {
             let role = arg(&args, "--role").unwrap_or_else(|| "technicien".into());
-            let heures: i64 = arg(&args, "--valide-heures").and_then(|s| s.parse().ok()).unwrap_or(72);
+            let heures: i64 = arg(&args, "--valide-heures")
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(72);
             match j.creer_invitation(&role, heures) {
                 Ok(code) => {
                     println!("Code d'invitation ({role}, valable {heures} h) : {code}");
@@ -132,7 +143,8 @@ struct Adhesion {
 async fn adhesion(State(e): State<Etat>, Json(a): Json<Adhesion>) -> Result<Json<Value>, Erreur> {
     let mut j = e.lock().await;
     let msg = format!("adhesion:{}", a.code);
-    journal::verifier_sig(&a.cle, msg.as_bytes(), &a.sig).map_err(|x| err(StatusCode::BAD_REQUEST, x))?;
+    journal::verifier_sig(&a.cle, msg.as_bytes(), &a.sig)
+        .map_err(|x| err(StatusCode::BAD_REQUEST, x))?;
     let role = j
         .consommer_invitation(&a.code, &a.cle, a.nom.trim())
         .map_err(|x| err(StatusCode::FORBIDDEN, x))?;
@@ -148,7 +160,10 @@ struct Envoi {
 
 /// Publie un lot d'événements, dans l'ordre. Idempotent : un événement déjà
 /// connu est acquitté sans être réécrit.
-async fn publier(State(e): State<Etat>, Json(lot): Json<Vec<Envoi>>) -> Result<Json<Value>, Erreur> {
+async fn publier(
+    State(e): State<Etat>,
+    Json(lot): Json<Vec<Envoi>>,
+) -> Result<Json<Value>, Erreur> {
     let mut j = e.lock().await;
     let mut acquis = vec![];
     for ev in lot {
@@ -168,13 +183,20 @@ struct Depuis {
 }
 
 /// Lecture du journal, réservée aux membres (requête signée).
-async fn lire(State(e): State<Etat>, h: HeaderMap, Query(q): Query<Depuis>) -> Result<Json<Value>, Erreur> {
+async fn lire(
+    State(e): State<Etat>,
+    h: HeaderMap,
+    Query(q): Query<Depuis>,
+) -> Result<Json<Value>, Erreur> {
     let j = e.lock().await;
     let auth = h
         .get("x-pointage-auth")
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "authentification manquante"))?;
-    j.authentifier(auth, "GET /api/evenements").map_err(|x| err(StatusCode::UNAUTHORIZED, x))?;
-    let evs = j.lire_depuis(q.depuis.unwrap_or(0)).map_err(|x| err(StatusCode::INTERNAL_SERVER_ERROR, x))?;
+    j.authentifier(auth, "GET /api/evenements")
+        .map_err(|x| err(StatusCode::UNAUTHORIZED, x))?;
+    let evs = j
+        .lire_depuis(q.depuis.unwrap_or(0))
+        .map_err(|x| err(StatusCode::INTERNAL_SERVER_ERROR, x))?;
     Ok(Json(json!({ "evenements": evs, "heure_noeud": now_ms() })))
 }

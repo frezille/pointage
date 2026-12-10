@@ -1,0 +1,23 @@
+#!/usr/bin/env sh
+# 1. Branches protégées : aucun commit sur main ; sur develop, seulement pour
+#    finaliser une intégration (POINTAGE_INTEGRATION=1).
+# 2. Aucun secret dans ce qui est indexé (gitleaks, si installé).
+# 3. Vérification unique.
+branch=$(git symbolic-ref --short -q HEAD || echo "")
+case "$branch" in
+  main)
+    echo "Commit direct sur main interdit : main ne reçoit que des versions." >&2
+    exit 1 ;;
+  develop)
+    if [ "${POINTAGE_INTEGRATION:-}" != 1 ]; then
+      echo "Commit direct sur develop interdit : travailler sur une branche feat/, fix/, docs/..." >&2
+      echo "Pour finaliser une intégration : POINTAGE_INTEGRATION=1 git commit" >&2
+      exit 1
+    fi ;;
+esac
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git --pre-commit --staged --no-banner --redact || exit 1
+else
+  echo "Avertissement : gitleaks absent, contrôle des secrets non fait." >&2
+fi
+exec "$(git rev-parse --show-toplevel)/scripts/check.sh"

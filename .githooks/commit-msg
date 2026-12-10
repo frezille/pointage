@@ -1,0 +1,6 @@
+#!/usr/bin/env sh
+# Format Conventional Commits : type(portée optionnelle): description
+head -n1 "$1" | grep -qE '^(feat|fix|docs|chore|refactor|test|perf|build|ci|revert)(\([a-z0-9-]+\))?!?: .+' && exit 0
+case "$(head -n1 "$1")" in Merge*|Revert*) exit 0 ;; esac
+echo "Message de commit hors format Conventional Commits (ex. « feat(pointage): ... »)." >&2
+exit 1

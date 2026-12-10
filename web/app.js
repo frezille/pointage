@@ -181,7 +181,9 @@ function exporterCsv(equipe = false) {
   const cles = equipe === true ? membres().map((m) => m.cle) : [moi.cle];
   const noms = Object.fromEntries(membres().map((m) => [m.cle, m.nom]));
   const cs = canaux();
-  const q = (v) => `"${String(v ?? "").replaceAll('"', '""')}"`;
+  // Une cellule qui commence par = + - @ serait exécutée comme formule par le tableur.
+  const neutre = (v) => (/^[=+\-@]/.test(v) ? `'${v}` : v);
+  const q = (v) => `"${neutre(String(v ?? "")).replaceAll('"', '""')}"`;
   const lignes = [["date", "technicien", "client", "site", "equipement", "categorie", "debut", "fin", "duree_min", "corrige"].join(";")];
   for (const cle of cles) {
     for (const s of calculSemaine(cle).segs) {
