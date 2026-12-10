@@ -30,23 +30,23 @@ Il faut Docker et Compose sur la machine, et un proxy ou un tunnel qui expose le
 
 ```sh
 git clone <url-du-depot> pointage && cd pointage
-cp .env.example .env      # puis adapter : nom de l'entreprise, port, réseau éventuel
+cp .env.example .env      # puis adapter : port, réseau éventuel
 docker compose up -d --build
 ```
 
 Tous les réglages d'installation sont dans `.env`, qui n'est jamais versionné.
 
-- `ENTREPRISE` : le nom de l'entreprise, lu seulement au premier démarrage.
+- `POINTAGE_INVITATION` : le code de l'invitation « nœud » créée dans l'appli (voir « Premier démarrage »). Inutile une fois le nœud rattaché.
 - `POINTAGE_ADRESSE` et `POINTAGE_PORT` : où le nœud est publié sur l'hôte (`127.0.0.1:8080` par défaut). Change le port s'il est déjà pris.
 - `COMPOSE_FILE` et `POINTAGE_RESEAU` (optionnels) : rattachent le nœud au réseau Docker d'un tunnel ou d'un proxy en conteneur, qui le joint alors sur `http://pointage:8080`.
 
 **HTTPS obligatoire.** Sur une adresse en `http://` autre que `localhost` (une IP du réseau local par exemple), Chrome bloque la clé de signature et l'adhésion est impossible. Il faut passer par le proxy ou le tunnel HTTPS. La clé est liée à l'adresse de l'appli : un téléphone qui change d'adresse doit être invité de nouveau. Il vaut donc mieux fixer l'adresse définitive avant d'inviter.
 
-**Premier démarrage.** Le nœud est vierge et affiche un code d'installation à usage unique dans ses logs (`docker logs pointage`). Ouvre l'appli dans Chrome, choisis « Créer le nœud », puis saisis le nom de l'entreprise, ton prénom et ce code : ton appareil devient responsable. Pour créer l'entreprise sans passer par l'appli, définis `ENTREPRISE` dans `.env` avant le premier démarrage, puis invite le premier responsable en ligne de commande :
+**Premier démarrage.** Le nœud est un pair muet : il archive et relaie, mais ne crée pas l'entreprise (voir [l'ADR 0002](docs/decisions/0002-noeud-pair-muet.md)).
 
-```sh
-docker exec pointage pointage-noeud --donnees /donnees invite --role responsable --url https://pointage.exemple.fr
-```
+1. Ouvre l'appli dans Chrome et choisis « Créer l'entreprise » : nom de l'entreprise et prénom. Ton appareil en devient le premier responsable.
+2. Dans l'onglet « Équipe », choisis « Le nœud ». L'appli affiche un code.
+3. Mets ce code dans `.env` (`POINTAGE_INVITATION=…`), puis `docker compose up -d`. À la synchro suivante, le nœud reçoit l'entreprise et la rejoint. `docker logs pointage` le confirme (« nœud rattaché »).
 
 **Inviter.** Dans l'onglet « Équipe », le responsable choisit « Un technicien » ou « Un responsable ». L'appli affiche un QR, le code et un lien à partager. L'autre appareil scanne le QR (avec l'appareil photo, ou avec « Scanner un QR » dans « Rejoindre »), ou bien saisit le code. Chaque code est à usage unique et valable 72 h. Le format du lien est décrit dans [l'ADR 0001](docs/decisions/0001-format-invitation.md).
 
@@ -54,7 +54,7 @@ Une fois l'appareil inscrit, « Ajouter à l'écran d'accueil » installe l'appl
 
 **Mise à jour** : `git pull && docker compose up -d --build`. Le volume `pointage-donnees` est conservé. Les applis ouvertes se rechargent d'elles-mêmes à la synchro suivante (une minute au plus), sauf pendant une saisie.
 
-**Sauvegarde** : `docker exec pointage pointage-noeud --donnees /donnees sauvegarde --vers /donnees/sauvegardes` fait une copie cohérente à chaud du journal et de la clé du nœud. Copie-la ensuite hors de la machine, chiffrée. Sans `noeud.cle`, le journal reste vérifiable, mais le nœud ne peut plus signer d'adhésions.
+**Sauvegarde** : `docker exec pointage pointage-noeud --donnees /donnees sauvegarde --vers /donnees/sauvegardes` fait une copie cohérente à chaud du journal et de la clé du nœud. Copie-la ensuite hors de la machine, chiffrée. Sans `noeud.cle`, le journal reste vérifiable, mais le nœud perd son identité de membre et doit être invité de nouveau.
 
 **Vérification d'intégrité** : `docker exec pointage pointage-noeud --donnees /donnees verifier`.
 
@@ -71,9 +71,9 @@ Une fois l'appareil inscrit, « Ajouter à l'écran d'accueil » installe l'appl
 ## Développement
 
 ```sh
-cd node && cargo run -- --donnees ../donnees init --entreprise "Test"
-cargo run -- --donnees ../donnees invite --role responsable --url http://localhost:8080
-cargo run -- --donnees ../donnees serve --web ../web     # http://localhost:8080
+cd node && cargo run -- --donnees ../donnees serve --web ../web     # http://localhost:8080
+# créer l'entreprise dans l'appli, inviter « Le nœud », puis relancer avec le code :
+POINTAGE_INVITATION=XXXX-XXXX-XXXX cargo run -- --donnees ../donnees serve --web ../web
 node tests/heures.test.mjs                               # calcul des heures
 ```
 

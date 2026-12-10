@@ -7,7 +7,9 @@ services:
     container_name: pointage
     restart: unless-stopped
     environment:
-      ENTREPRISE: ${ENTREPRISE:-}   # vide : l'entreprise se crée depuis l'appli
+      # Code de l'invitation « nœud » créée dans l'appli (onglet Équipe) : le nœud
+      # vierge rejoint ainsi l'entreprise. Inutile une fois rattaché.
+      POINTAGE_INVITATION: ${POINTAGE_INVITATION:-}
     volumes:
       - pointage-donnees:/donnees   # journal + clé du nœud : à sauvegarder
     ports:

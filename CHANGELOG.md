@@ -3,9 +3,10 @@
 ## Non publié
 
 ### Ajouté
-- Accueil « Créer le nœud » (code d'installation à usage unique affiché dans les logs) ou « Rejoindre » (code, lien ou scan de QR).
-- Onglet « Équipe » : liste des membres, invitations en QR créées par le responsable (requête signée, non rejouable).
-- Format d'invitation v1, indépendant du transport (ADR 0001) : identifiant d'entreprise et clé du pair émetteur dans le lien.
+- Le nœud est un pair muet (ADR 0002, format v2) : l'entreprise naît sur un appareil (genèse signée), les invitations sont signées par un responsable (seul le hash du code est journalisé), chaque appareil signe sa propre adhésion. Le nœud rejoint l'entreprise avec une invitation « nœud » donnée dans `POINTAGE_INVITATION`. Fin du code d'installation et des commandes `init` et `invite`.
+- Accueil « Créer l'entreprise » ou « Rejoindre » (code, lien ou scan de QR).
+- Onglet « Équipe » : liste des membres, invitations en QR, invitation du nœud.
+- Format d'invitation indépendant du transport (ADR 0001, mis à jour par l'ADR 0002) : identifiant d'entreprise dans le lien.
 - Nœud d'entreprise : entité entreprise, membres par invitation, journal en ajout seul d'événements signés Ed25519 et chaînés, heure de réception, commandes `verifier` et `sauvegarde`.
 - PWA de pointage hors ligne : 7 pointages, corrections, oublis, vue semaine, export CSV, chantiers.
 - Déploiement Docker (`docker-compose.yml`, `.env.example`).

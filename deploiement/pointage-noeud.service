@@ -5,6 +5,8 @@ After=network-online.target
 [Service]
 User=pointage
 WorkingDirectory=/opt/pointage
+# Rattachement : code de l'invitation « nœud » créée dans l'appli (voir README).
+#Environment=POINTAGE_INVITATION=XXXX-XXXX-XXXX
 ExecStart=/opt/pointage/pointage-noeud --donnees /var/lib/pointage serve --adresse 127.0.0.1:8080 --web /opt/pointage/web
 Restart=on-failure
 # Durcissement

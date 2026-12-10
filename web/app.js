@@ -40,12 +40,12 @@ const nomCanal = (id) => {
 function entreprise() {
   return [...evs].reverse().find((e) => e.type === "entreprise")?.corps.nom;
 }
-function membres() {
-  return evs.filter((e) => e.type === "membre").map((e) => e.corps);
-}
+let equipe = []; // membres d'après le journal (calcul asynchrone, voir S.membres)
+const membres = () => equipe;
 
 async function recharger() {
   evs = await S.evenements();
+  equipe = await S.membres(evs);
   rendre();
 }
 
@@ -393,12 +393,11 @@ function formCreer() {
   return h("form", { class: "carte", onsubmit: (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
-    inscrire(e.target, () => S.installer(String(f.get("code")), String(f.get("entreprise")).trim(), String(f.get("nom")).trim()));
-  } }, h("h2", {}, "Créer le nœud"),
-    h("p", { class: "petit" }, "Code d'installation : dans les logs du nœud (docker logs pointage)."),
+    inscrire(e.target, () => S.creerEntreprise(String(f.get("entreprise")).trim(), String(f.get("nom")).trim()));
+  } }, h("h2", {}, "Créer l'entreprise"),
+    h("p", { class: "petit" }, "Elle naît sur cet appareil. Invite ensuite le nœud depuis l'onglet Équipe."),
     h("input", { name: "entreprise", placeholder: "Nom de l'entreprise", required: true }),
     h("input", { name: "nom", placeholder: "Ton prénom", required: true }),
-    h("input", { name: "code", placeholder: "Code d'installation", required: true }),
     h("button", { class: "principal", type: "submit" }, "Créer"));
 }
 
@@ -418,10 +417,10 @@ function vueAccueil() {
   if (choix === "rejoindre") return h("section", {}, formRejoindre(), retour);
   return h("section", {},
     h("p", { class: "petit" }, "Une clé de signature est créée sur cet appareil. Elle ne le quitte jamais."),
-    h("button", { class: "principal", disabled: noeud.installe, onclick: () => { accueil = "creer"; rendre(); } }, "Créer le nœud"),
+    h("button", { class: "principal", disabled: noeud.installe, onclick: () => { accueil = "creer"; rendre(); } }, "Créer l'entreprise"),
     noeud.installe ? h("p", { class: "petit" }, `Déjà créé : ${noeud.entreprise}.`) : null,
     h("button", { class: "gros", disabled: !noeud.installe, onclick: () => { accueil = "rejoindre"; rendre(); } }, "Rejoindre"),
-    !noeud.installe ? h("p", { class: "petit" }, "Pas encore de nœud à rejoindre.") : null);
+    !noeud.installe ? h("p", { class: "petit" }, "Ce nœud n'a pas encore d'entreprise.") : null);
 }
 
 // ---------- équipe et invitations ----------
@@ -431,16 +430,20 @@ function vueEquipe() {
   const resp = moi.role === "responsable";
   const carteInvitation = invitation ? h("div", { class: "carte invitation" },
     h("h3", {}, `Invitation ${invitation.role}`),
-    h("img", { src: `data:image/svg+xml;base64,${btoa(invitation.qr_svg)}`, alt: "QR de l'invitation" }),
+    invitation.qr_svg ? h("img", { src: `data:image/svg+xml;base64,${btoa(invitation.qr_svg)}`, alt: "QR de l'invitation" }) : null,
     h("p", { class: "code" }, invitation.code),
     h("p", { class: "petit" }, `Usage unique, valable ${invitation.valide_heures} h.`),
-    navigator.share ? h("button", { class: "gros", onclick: () => navigator.share({ title: "Invitation Pointage", url: invitation.lien }).catch(() => {}) }, "Partager le lien")
+    invitation.role === "noeud" ? h("p", { class: "petit" },
+      `Dans le .env du nœud : POINTAGE_INVITATION=${invitation.code}, puis docker compose up -d.`)
+    : navigator.share ? h("button", { class: "gros", onclick: () => navigator.share({ title: "Invitation Pointage", url: invitation.lien }).catch(() => {}) }, "Partager le lien")
       : h("button", { class: "gros", onclick: () => navigator.clipboard?.writeText(invitation.lien) }, "Copier le lien"),
     h("button", { class: "secondaire", onclick: () => { invitation = null; rendre(); } }, "Fermer")) : null;
   const inviter = (role) => async () => {
     try {
-      invitation = { role, ...(await S.creerInvitation(role)) };
+      const genese = evs.find((e) => e.type === "entreprise");
+      invitation = { role, ...(await S.creerInvitation(role, genese?.hash)) };
       message = null;
+      synchro();
     } catch (x) {
       message = `Invitation impossible : ${x.message}`;
     }
@@ -450,7 +453,8 @@ function vueEquipe() {
     carteInvitation,
     resp && !invitation ? h("div", { class: "carte" }, h("h3", {}, "Inviter"),
       h("button", { class: "gros", onclick: inviter("technicien") }, "Un technicien"),
-      h("button", { class: "gros", onclick: inviter("responsable") }, "Un responsable")) : null,
+      h("button", { class: "gros", onclick: inviter("responsable") }, "Un responsable"),
+      !S.noeudRattache ? h("button", { class: "gros", onclick: inviter("noeud") }, "Le nœud") : null) : null,
     h("ul", { class: "fil" }, membres().map((m) => h("li", {}, h("b", {}, m.nom), ` · ${m.role}`,
       m.cle === moi.cle ? h("span", { class: "petit" }, " (cet appareil)") : null))));
 }

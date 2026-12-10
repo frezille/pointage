@@ -1,9 +1,14 @@
 //! Journal signé : stockage SQLite, vérification, règles d'admission.
 //!
 //! Format d'un événement (la « charge ») : texte JSON signé tel quel.
-//! { "v":1, "auteur":"<clé pub hex>", "seq":n, "prec":"<hash hex>"|null,
+//! { "v":2, "auteur":"<clé pub hex>", "seq":n, "prec":"<hash hex>"|null,
 //!   "ts":<heure du téléphone, ms>, "type":"…", "corps":{…} }
 //! hash = SHA-256(charge). Chaque auteur a sa propre chaîne (seq, prec).
+//!
+//! Le nœud est un pair muet (ADR 0002) : toute autorité vient des appareils.
+//! Un appareil crée l'entreprise (genèse), un responsable signe les invitations,
+//! chaque nouveau membre signe sa propre adhésion en révélant le code. Le nœud
+//! vérifie et archive ; il rejoint l'entreprise comme les autres, par invitation.
 
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -59,29 +64,24 @@ pub struct Journal {
     db: Connection,
     cle: SigningKey,
     dossier: std::path::PathBuf,
-    /// Dernier horodatage accepté par appareil pour les requêtes à usage unique.
-    derniers_ts: std::collections::HashMap<String, i64>,
-    /// Essais ratés du code d'installation depuis le démarrage.
-    echecs_installation: u32,
+    /// Vrai seulement pendant `adopter` : la seule fenêtre où une genèse est admise.
+    adoption: bool,
 }
 
-const ALPHABET_CODE: &[u8] = b"ABCDEFGHJKMNPQRSTUVWXYZ23456789";
-const ESSAIS_INSTALLATION_MAX: u32 = 10;
+/// Versions de format admises pour un nouvel événement. La v1 (entreprise et
+/// membres signés par le nœud) reste lisible par `verifier_tout`.
+const VERSION: i64 = 2;
+const ROLES_INVITES: [&str; 3] = ["responsable", "technicien", "noeud"];
 
-/// Code lisible et saisissable à la main : XXXX-XXXX-XXXX, sans caractères ambigus.
-fn generer_code() -> String {
-    aleatoire::<12>()
-        .iter()
-        .enumerate()
-        .flat_map(|(i, b)| {
-            let c = ALPHABET_CODE[*b as usize % ALPHABET_CODE.len()] as char;
-            if i > 0 && i % 4 == 0 {
-                vec!['-', c]
-            } else {
-                vec![c]
-            }
-        })
-        .collect()
+/// Un code se saisit à la main : casse et espaces ne comptent pas.
+pub fn normaliser_code(code: &str) -> String {
+    code.trim().to_uppercase()
+}
+
+fn texte_valide(v: &Value, max: usize) -> Option<&str> {
+    v.as_str()
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && t.len() <= max)
 }
 
 impl Journal {
@@ -113,9 +113,11 @@ impl Journal {
                UNIQUE(auteur, seq));
              CREATE TABLE IF NOT EXISTS membres (
                cle TEXT PRIMARY KEY, nom TEXT NOT NULL, role TEXT NOT NULL, depuis INTEGER NOT NULL);
-             CREATE TABLE IF NOT EXISTS reglages (cle TEXT PRIMARY KEY, valeur TEXT NOT NULL);
+             -- Index dérivé des événements « invitation » : retrouver une invitation par le
+             -- hash de son code et savoir si elle a servi. Le journal reste la référence.
              CREATE TABLE IF NOT EXISTS invitations (
-               code_hash TEXT PRIMARY KEY, role TEXT NOT NULL, expire INTEGER NOT NULL, utilisee_par TEXT);
+               code_hash TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, role TEXT NOT NULL,
+               expire INTEGER NOT NULL, utilisee_par TEXT);
              -- Le journal est en ajout seul : toute modification ou suppression est refusée.
              CREATE TRIGGER IF NOT EXISTS pas_de_modif BEFORE UPDATE ON evenements
                BEGIN SELECT RAISE(ABORT, 'journal en ajout seul'); END;
@@ -127,8 +129,7 @@ impl Journal {
             db,
             cle: SigningKey::from_bytes(&graine),
             dossier: dossier.to_path_buf(),
-            derniers_ts: Default::default(),
-            echecs_installation: 0,
+            adoption: false,
         })
     }
 
@@ -154,7 +155,7 @@ impl Journal {
             Some((s, h)) => (s + 1, Value::String(h)),
             None => (0, Value::Null),
         };
-        let charge = json!({"v":1,"auteur":auteur,"seq":seq,"prec":prec,"ts":now_ms(),"type":type_,"corps":corps})
+        let charge = json!({"v":VERSION,"auteur":auteur,"seq":seq,"prec":prec,"ts":now_ms(),"type":type_,"corps":corps})
             .to_string();
         let sig = hex::encode(self.cle.sign(charge.as_bytes()).to_bytes());
         Ok(self.ajouter(&charge, &sig)?["hash"]
@@ -193,83 +194,61 @@ impl Journal {
         }))
     }
 
-    pub fn init_entreprise(&mut self, nom: &str) -> Result<String, String> {
-        if self.entreprise()?.is_some() {
-            return Err("entreprise déjà initialisée sur ce nœud".into());
-        }
-        self.emettre("entreprise", json!({ "nom": nom }))
-    }
-
-    pub fn creer_invitation(&mut self, role: &str, heures: i64) -> Result<String, String> {
-        if !["responsable", "technicien"].contains(&role) {
-            return Err("rôle inconnu (responsable ou technicien)".into());
-        }
-        if self.entreprise()?.is_none() {
-            return Err("lancer d'abord : init --entreprise \"Nom\"".into());
-        }
-        let code = generer_code();
-        self.db
-            .execute(
-                "INSERT INTO invitations (code_hash, role, expire) VALUES (?1, ?2, ?3)",
-                params![
-                    sha256_hex(code.as_bytes()),
-                    role,
-                    now_ms() + heures * 3_600_000
-                ],
-            )
-            .map_err(|e| e.to_string())?;
-        Ok(code)
-    }
-
-    pub fn consommer_invitation(
-        &mut self,
-        code: &str,
-        cle: &str,
-        nom: &str,
-    ) -> Result<String, String> {
-        if nom.is_empty() || nom.len() > 80 {
-            return Err("nom invalide".into());
-        }
-        let h = sha256_hex(code.trim().to_uppercase().as_bytes());
-        let inv: Option<(String, i64, Option<String>)> = self
-            .db
-            .query_row(
-                "SELECT role, expire, utilisee_par FROM invitations WHERE code_hash=?1",
-                [&h],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
-        let (role, expire, utilisee) = inv.ok_or("code d'invitation inconnu")?;
-        if let Some(par) = utilisee {
-            // Rejouer la même adhésion (réseau coupé au mauvais moment) est sans effet.
-            return if par == cle {
-                Ok(role)
-            } else {
-                Err("code déjà utilisé".into())
-            };
-        }
-        if expire < now_ms() {
-            return Err("code expiré".into());
-        }
-        if self.role(cle)?.is_some() {
-            return Err("cet appareil est déjà membre".into());
-        }
-        self.emettre("membre", json!({ "cle": cle, "nom": nom, "role": role }))?;
-        self.db
-            .execute(
-                "UPDATE invitations SET utilisee_par=?1 WHERE code_hash=?2",
-                params![cle, h],
-            )
-            .map_err(|e| e.to_string())?;
-        Ok(role)
-    }
-
     pub fn role(&self, cle: &str) -> Result<Option<String>, String> {
         self.db
             .query_row("SELECT role FROM membres WHERE cle=?1", [cle], |r| r.get(0))
             .optional()
             .map_err(|e| e.to_string())
+    }
+
+    /// Nœud vierge : adopte l'entreprise dont la genèse arrive avec une invitation
+    /// « noeud » qui correspond au code configuré, puis signe sa propre adhésion.
+    /// Tout ou rien : en cas d'échec, rien n'est écrit.
+    pub fn adopter(&mut self, lot: &[(String, String)], code: &str) -> Result<Vec<Value>, String> {
+        if self.entreprise()?.is_some() {
+            return Err("nœud déjà rattaché à une entreprise".into());
+        }
+        let evs: Vec<Value> = lot
+            .iter()
+            .map(|(c, _)| serde_json::from_str(c).unwrap_or_default())
+            .collect();
+        let genese = evs
+            .first()
+            .filter(|e| e["type"] == "entreprise" && e["seq"] == 0)
+            .ok_or("nœud vierge : il attend la genèse de l'entreprise")?;
+        let code = normaliser_code(code);
+        let code_hash = sha256_hex(code.as_bytes());
+        let invitee = evs.iter().any(|e| {
+            e["type"] == "invitation"
+                && e["auteur"] == genese["auteur"]
+                && e["corps"]["role"] == "noeud"
+                && e["corps"]["code_hash"] == code_hash.as_str()
+        });
+        if !invitee {
+            return Err("nœud vierge : pas d'invitation pour ce nœud (POINTAGE_INVITATION)".into());
+        }
+        self.db
+            .execute_batch("BEGIN IMMEDIATE")
+            .map_err(|e| e.to_string())?;
+        self.adoption = true;
+        let res = self.adopter_dans_transaction(lot, &code);
+        self.adoption = false;
+        let fin = if res.is_ok() { "COMMIT" } else { "ROLLBACK" };
+        self.db.execute_batch(fin).map_err(|e| e.to_string())?;
+        res
+    }
+
+    fn adopter_dans_transaction(
+        &mut self,
+        lot: &[(String, String)],
+        code: &str,
+    ) -> Result<Vec<Value>, String> {
+        let mut acquis = vec![];
+        for (charge, sig) in lot {
+            acquis.push(self.ajouter(charge, sig)?);
+        }
+        self.emettre("membre", json!({ "code": code, "nom": "nœud" }))?;
+        Ok(acquis)
     }
 
     fn charge_de(&self, hash: &str) -> Result<Option<Value>, String> {
@@ -304,8 +283,8 @@ impl Journal {
         let ev: Value = serde_json::from_str(charge).map_err(|_| "charge JSON invalide")?;
         let auteur = ev["auteur"].as_str().ok_or("auteur manquant")?;
         verifier_sig(auteur, charge.as_bytes(), sig)?;
-        if ev["v"] != 1 {
-            return Err("version de format inconnue".into());
+        if ev["v"] != VERSION {
+            return Err(format!("version de format inconnue ({VERSION} attendue)"));
         }
         let seq = ev["seq"].as_i64().ok_or("seq manquant")?;
         let ts = ev["ts"].as_i64().ok_or("ts manquant")?;
@@ -323,15 +302,63 @@ impl Journal {
             ));
         }
 
-        let est_noeud = auteur == self.cle_publique();
         let role = self.role(auteur)?;
-        if !est_noeud && role.is_none() {
+        let genese = type_ == "entreprise" && self.entreprise()?.is_none();
+        let adhesion = type_ == "membre" && role.is_none();
+        if role.is_none() && !genese && !adhesion {
             return Err("auteur inconnu de ce nœud".into());
         }
         let responsable = role.as_deref() == Some("responsable");
+        // Un nœud est membre pour lire et relayer, jamais pour pointer.
+        let terrain = matches!(role.as_deref(), Some("responsable" | "technicien"));
+        let mut role_invite = None;
 
         match type_ {
-            "entreprise" | "membre" if est_noeud => {}
+            "entreprise" if genese => {
+                if !self.adoption {
+                    return Err("nœud pas encore rattaché à une entreprise".into());
+                }
+                if seq != 0 {
+                    return Err("genèse : premier événement de son auteur".into());
+                }
+                texte_valide(&corps["nom"], 120).ok_or("genèse : nom d'entreprise requis")?;
+                texte_valide(&corps["responsable"], 80).ok_or("genèse : prénom requis")?;
+            }
+            "entreprise" if responsable => {
+                texte_valide(&corps["nom"], 120).ok_or("entreprise : nom requis")?;
+            }
+            "invitation" if responsable => {
+                let h = corps["code_hash"].as_str().unwrap_or("");
+                if h.len() != 64 || !h.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err("invitation : code_hash invalide".into());
+                }
+                if !ROLES_INVITES.contains(&corps["role"].as_str().unwrap_or("")) {
+                    return Err("invitation : rôle inconnu".into());
+                }
+                if !corps["expire"].is_i64() {
+                    return Err("invitation : expiration requise".into());
+                }
+                if self.invitation(h)?.is_some() {
+                    return Err("invitation : code déjà utilisé par une autre invitation".into());
+                }
+            }
+            "membre" if adhesion => {
+                if seq != 0 {
+                    return Err("adhésion : premier événement de son auteur".into());
+                }
+                texte_valide(&corps["nom"], 80).ok_or("adhésion : prénom requis")?;
+                let code = normaliser_code(corps["code"].as_str().unwrap_or(""));
+                let (role, expire, utilisee) = self
+                    .invitation(&sha256_hex(code.as_bytes()))?
+                    .ok_or("code d'invitation inconnu")?;
+                if utilisee.is_some() {
+                    return Err("code déjà utilisé".into());
+                }
+                if expire < now_ms() {
+                    return Err("code expiré".into());
+                }
+                role_invite = Some(role);
+            }
             "canal.creation" if responsable => {
                 if corps["client"].as_str().unwrap_or("").trim().is_empty() {
                     return Err("canal : client requis".into());
@@ -343,7 +370,7 @@ impl Journal {
                     return Err("canal inconnu".into());
                 }
             }
-            "pointage" if role.is_some() => {
+            "pointage" if terrain => {
                 let quoi = corps["evenement"].as_str().unwrap_or("");
                 if !POINTAGES.contains(&quoi) {
                     return Err(format!("pointage inconnu : {quoi}"));
@@ -358,7 +385,7 @@ impl Journal {
                     return Err("pointage : canal inconnu".into());
                 }
             }
-            "correction" if role.is_some() => {
+            "correction" if terrain => {
                 let orig = self
                     .charge_de(corps["ref"].as_str().unwrap_or(""))?
                     .ok_or("correction : original inconnu")?;
@@ -375,7 +402,7 @@ impl Journal {
                     return Err("correction : heure réelle requise (ou annulation)".into());
                 }
             }
-            "oubli" if role.is_some() => {
+            "oubli" if terrain => {
                 // Pointage oublié, déclaré après coup : un pointage complet + motif.
                 if !POINTAGES.contains(&corps["evenement"].as_str().unwrap_or(""))
                     || !corps["heure_reelle"].is_i64()
@@ -396,20 +423,66 @@ impl Journal {
             )
             .map_err(|e| e.to_string())?;
         let rang = self.db.last_insert_rowid();
-        if type_ == "membre" {
-            self.db
-                .execute(
-                    "INSERT INTO membres (cle, nom, role, depuis) VALUES (?1, ?2, ?3, ?4)",
-                    params![
-                        corps["cle"].as_str(),
-                        corps["nom"].as_str(),
-                        corps["role"].as_str(),
-                        recu_le
-                    ],
-                )
-                .map_err(|e| e.to_string())?;
-        }
+        self.indexer(&hash, auteur, type_, corps, genese, role_invite, recu_le)?;
         Ok(json!({ "hash": hash, "rang": rang, "recu_le": recu_le }))
+    }
+
+    /// Tient à jour les index dérivés (membres, invitations) après un ajout.
+    #[allow(clippy::too_many_arguments)]
+    fn indexer(
+        &self,
+        hash: &str,
+        auteur: &str,
+        type_: &str,
+        corps: &Value,
+        genese: bool,
+        role_invite: Option<String>,
+        recu_le: i64,
+    ) -> Result<(), String> {
+        let membre = |nom: &str, role: &str| {
+            self.db.execute(
+                "INSERT INTO membres (cle, nom, role, depuis) VALUES (?1, ?2, ?3, ?4)",
+                params![auteur, nom.trim(), role, recu_le],
+            )
+        };
+        let r = match type_ {
+            "entreprise" if genese => {
+                membre(corps["responsable"].as_str().unwrap_or(""), "responsable")
+            }
+            "invitation" => self.db.execute(
+                "INSERT INTO invitations (code_hash, hash, role, expire) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    corps["code_hash"].as_str(),
+                    hash,
+                    corps["role"].as_str(),
+                    corps["expire"].as_i64()
+                ],
+            ),
+            "membre" => {
+                let role = role_invite.unwrap_or_default();
+                let code = normaliser_code(corps["code"].as_str().unwrap_or(""));
+                membre(corps["nom"].as_str().unwrap_or(""), &role).and_then(|_| {
+                    self.db.execute(
+                        "UPDATE invitations SET utilisee_par=?1 WHERE code_hash=?2",
+                        params![auteur, sha256_hex(code.as_bytes())],
+                    )
+                })
+            }
+            _ => Ok(0),
+        };
+        r.map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// (rôle, expiration, utilisée par) d'une invitation, par le hash de son code.
+    fn invitation(&self, code_hash: &str) -> Result<Option<(String, i64, Option<String>)>, String> {
+        self.db
+            .query_row(
+                "SELECT role, expire, utilisee_par FROM invitations WHERE code_hash=?1",
+                [code_hash],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
     }
 
     /// En-tête X-Pointage-Auth : "<clé>.<ts ms>.<sig de '<quoi> <ts>'>".
@@ -446,82 +519,6 @@ impl Journal {
         .map_err(|e| e.to_string())?
         .collect::<Result<_, _>>()
         .map_err(|e| e.to_string())
-    }
-
-    /// Code d'installation d'un nœud vierge (None une fois l'entreprise créée).
-    /// Il reste le même d'un redémarrage à l'autre, jusqu'à son utilisation.
-    pub fn code_installation(&mut self) -> Result<Option<String>, String> {
-        if self.entreprise()?.is_some() {
-            return Ok(None);
-        }
-        let existant: Option<String> = self
-            .db
-            .query_row(
-                "SELECT valeur FROM reglages WHERE cle='installation'",
-                [],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(|e| e.to_string())?;
-        if let Some(c) = existant {
-            return Ok(Some(c));
-        }
-        let code = generer_code();
-        self.db
-            .execute(
-                "INSERT INTO reglages (cle, valeur) VALUES ('installation', ?1)",
-                [&code],
-            )
-            .map_err(|e| e.to_string())?;
-        Ok(Some(code))
-    }
-
-    /// Crée l'entreprise depuis l'appli : le premier appareil devient responsable.
-    pub fn installer(
-        &mut self,
-        code: &str,
-        entreprise: &str,
-        cle: &str,
-        nom: &str,
-    ) -> Result<(), String> {
-        if self.echecs_installation >= ESSAIS_INSTALLATION_MAX {
-            return Err("trop d'essais : redémarre le nœud pour réessayer".into());
-        }
-        let attendu = self.code_installation()?.ok_or("nœud déjà installé")?;
-        if code.trim().to_uppercase() != attendu {
-            self.echecs_installation += 1;
-            return Err("code d'installation faux".into());
-        }
-        let entreprise = entreprise.trim();
-        let nom = nom.trim();
-        if entreprise.is_empty() || entreprise.len() > 120 || nom.is_empty() || nom.len() > 80 {
-            return Err("nom d'entreprise ou prénom invalide".into());
-        }
-        self.init_entreprise(entreprise)?;
-        self.emettre(
-            "membre",
-            json!({ "cle": cle, "nom": nom, "role": "responsable" }),
-        )?;
-        self.db
-            .execute("DELETE FROM reglages WHERE cle='installation'", [])
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
-
-    /// Comme authentifier, mais refuse de rejouer une requête : l'horodatage
-    /// doit être strictement supérieur au précédent accepté pour cet appareil.
-    pub fn authentifier_unique(&mut self, entete: &str, quoi: &str) -> Result<String, String> {
-        let cle = self.authentifier(entete, quoi)?;
-        let ts: i64 = entete
-            .split('.')
-            .nth(1)
-            .and_then(|t| t.parse().ok())
-            .unwrap_or(0);
-        if self.derniers_ts.get(&cle).is_some_and(|&d| ts <= d) {
-            return Err("requête déjà utilisée".into());
-        }
-        self.derniers_ts.insert(cle.clone(), ts);
-        Ok(cle)
     }
 
     /// Copie cohérente (VACUUM INTO) du journal et de la clé du nœud, possible à chaud.
@@ -587,60 +584,166 @@ mod tests {
         format!("{cle}.{ts}.{sig}")
     }
 
-    #[test]
-    fn code_installation_stable_puis_consomme() {
-        let (mut j, d) = journal_vierge();
-        let code = j.code_installation().unwrap().unwrap();
-        assert_eq!(j.code_installation().unwrap().unwrap(), code);
-        let (_, cle) = appareil();
-        j.installer(&code.to_lowercase(), "Mon entreprise", &cle, "Alice")
-            .unwrap();
-        assert_eq!(j.entreprise().unwrap().as_deref(), Some("Mon entreprise"));
-        assert_eq!(j.id_entreprise().unwrap().unwrap().len(), 64);
-        assert_eq!(j.role(&cle).unwrap().as_deref(), Some("responsable"));
-        assert!(j.code_installation().unwrap().is_none());
-        assert!(j.installer(&code, "Autre", &cle, "Bob").is_err());
-        assert_eq!(j.verifier_tout().unwrap(), 2);
-        std::fs::remove_dir_all(d).unwrap();
+    fn ev(
+        k: &SigningKey,
+        cle: &str,
+        seq: i64,
+        prec: Option<&str>,
+        type_: &str,
+        corps: Value,
+    ) -> (String, String) {
+        let charge = json!({"v":2,"auteur":cle,"seq":seq,"prec":prec,"ts":now_ms(),"type":type_,"corps":corps}).to_string();
+        let sig = hex::encode(k.sign(charge.as_bytes()).to_bytes());
+        (charge, sig)
     }
 
-    #[test]
-    fn installation_bloquee_apres_trop_d_essais() {
-        let (mut j, d) = journal_vierge();
-        let code = j.code_installation().unwrap().unwrap();
-        let (_, cle) = appareil();
-        for _ in 0..ESSAIS_INSTALLATION_MAX {
-            assert!(j.installer("FAUX", "E", &cle, "A").is_err());
-        }
-        assert!(j.installer(&code, "E", &cle, "A").is_err());
-        std::fs::remove_dir_all(d).unwrap();
+    fn h(e: &(String, String)) -> String {
+        sha256_hex(e.0.as_bytes())
     }
 
-    #[test]
-    fn requete_unique_non_rejouable() {
+    fn invitation(
+        k: &SigningKey,
+        cle: &str,
+        seq: i64,
+        prec: &str,
+        code: &str,
+        role: &str,
+    ) -> (String, String) {
+        let corps = json!({"code_hash": sha256_hex(code.as_bytes()), "role": role, "expire": now_ms() + 3_600_000});
+        ev(k, cle, seq, Some(prec), "invitation", corps)
+    }
+
+    /// Entreprise créée sur un appareil, nœud adopté avec le code « NOEUD ».
+    fn entreprise_adoptee() -> (Journal, std::path::PathBuf, SigningKey, String, String) {
         let (mut j, d) = journal_vierge();
-        let code = j.code_installation().unwrap().unwrap();
         let (k, cle) = appareil();
-        j.installer(&code, "E", &cle, "A").unwrap();
+        let g = ev(
+            &k,
+            &cle,
+            0,
+            None,
+            "entreprise",
+            json!({"nom":"Mon entreprise","responsable":"Alice"}),
+        );
+        let i = invitation(&k, &cle, 1, &h(&g), "NOEUD", "noeud");
+        let dernier = h(&i);
+        j.adopter(&[g, i], "noeud").unwrap();
+        (j, d, k, cle, dernier)
+    }
+
+    #[test]
+    fn noeud_vierge_refuse_une_genese_sans_son_invitation() {
+        let (mut j, d) = journal_vierge();
+        let (k, cle) = appareil();
+        let g = ev(
+            &k,
+            &cle,
+            0,
+            None,
+            "entreprise",
+            json!({"nom":"E","responsable":"A"}),
+        );
+        assert!(j.ajouter(&g.0, &g.1).is_err(), "genèse hors adoption");
+        let i = invitation(&k, &cle, 1, &h(&g), "AUTRE", "noeud");
+        assert!(j.adopter(&[g.clone(), i], "NOEUD").is_err());
+        let i = invitation(&k, &cle, 1, &h(&g), "NOEUD", "technicien");
+        assert!(j.adopter(&[g, i], "NOEUD").is_err(), "rôle noeud exigé");
+        assert!(j.entreprise().unwrap().is_none());
+        assert_eq!(j.verifier_tout().unwrap(), 0, "rien d'écrit");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn adoption_puis_noeud_membre_et_createur_responsable() {
+        let (mut j, d, k, cle, dernier) = entreprise_adoptee();
+        assert_eq!(j.entreprise().unwrap().as_deref(), Some("Mon entreprise"));
+        assert_eq!(j.role(&cle).unwrap().as_deref(), Some("responsable"));
+        assert_eq!(j.role(&j.cle_publique()).unwrap().as_deref(), Some("noeud"));
+        assert_eq!(j.verifier_tout().unwrap(), 3);
+        // Une seconde genèse est refusée, même par adoption.
+        let (k2, cle2) = appareil();
+        let g2 = ev(
+            &k2,
+            &cle2,
+            0,
+            None,
+            "entreprise",
+            json!({"nom":"X","responsable":"B"}),
+        );
+        assert!(j.adopter(std::slice::from_ref(&g2), "NOEUD").is_err());
+        assert!(j.ajouter(&g2.0, &g2.1).is_err());
+        // Le nœud lit, mais ne pointe pas.
+        let c = ev(
+            &k,
+            &cle,
+            2,
+            Some(&dernier),
+            "canal.creation",
+            json!({"client":"C"}),
+        );
+        j.ajouter(&c.0, &c.1).unwrap();
+        let p = json!({"evenement":"depart","lieu":"atelier","canal":h(&c)});
+        assert!(j.emettre("pointage", p).is_err());
         let t = now_ms();
-        let e1 = entete(&k, &cle, "POST /api/invitations technicien", t);
         assert!(
-            j.authentifier_unique(&e1, "POST /api/invitations technicien")
+            j.authentifier(&entete(&k, &cle, "GET /x", t), "GET /x")
                 .is_ok()
         );
-        assert!(
-            j.authentifier_unique(&e1, "POST /api/invitations technicien")
-                .is_err()
+        assert_eq!(
+            j.authentifier(&entete(&k2, &cle2, "GET /x", t), "GET /x")
+                .unwrap_err(),
+            "pas membre"
         );
-        assert!(
-            j.authentifier_unique(&e1, "POST /api/invitations responsable")
-                .is_err()
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn adhesion_par_code_une_seule_fois() {
+        let (mut j, d, k, cle, dernier) = entreprise_adoptee();
+        let i = invitation(&k, &cle, 2, &dernier, "TECH-0001", "technicien");
+        j.ajouter(&i.0, &i.1).unwrap();
+        let (k2, cle2) = appareil();
+        let faux = ev(
+            &k2,
+            &cle2,
+            0,
+            None,
+            "membre",
+            json!({"code":"FAUX","nom":"Bob"}),
         );
-        let e2 = entete(&k, &cle, "POST /api/invitations technicien", t + 1);
-        assert!(
-            j.authentifier_unique(&e2, "POST /api/invitations technicien")
-                .is_ok()
+        assert!(j.ajouter(&faux.0, &faux.1).is_err());
+        let m = ev(
+            &k2,
+            &cle2,
+            0,
+            None,
+            "membre",
+            json!({"code":" tech-0001 ","nom":"Bob"}),
         );
+        j.ajouter(&m.0, &m.1).unwrap();
+        assert_eq!(j.role(&cle2).unwrap().as_deref(), Some("technicien"));
+        let (k3, cle3) = appareil();
+        let m3 = ev(
+            &k3,
+            &cle3,
+            0,
+            None,
+            "membre",
+            json!({"code":"TECH-0001","nom":"Eve"}),
+        );
+        assert_eq!(j.ajouter(&m3.0, &m3.1).unwrap_err(), "code déjà utilisé");
+        // Un technicien n'invite pas.
+        let i2 = invitation(&k2, &cle2, 1, &h(&m), "X", "responsable");
+        assert!(j.ajouter(&i2.0, &i2.1).is_err());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn version_1_refusee_a_l_ajout() {
+        let (mut j, d, k, cle, dernier) = entreprise_adoptee();
+        let charge = json!({"v":1,"auteur":cle,"seq":2,"prec":dernier,"ts":now_ms(),"type":"canal.creation","corps":{"client":"C"}}).to_string();
+        let sig = hex::encode(k.sign(charge.as_bytes()).to_bytes());
+        assert!(j.ajouter(&charge, &sig).is_err());
         std::fs::remove_dir_all(d).unwrap();
     }
 }

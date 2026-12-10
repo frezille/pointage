@@ -55,30 +55,57 @@ export async function creerIdentite() {
   return { cle, priv: paire.privateKey };
 }
 
-// Inscription d'un nouvel appareil : la clé est créée ici, la route du nœud
-// reçoit la preuve de possession (signature de « <prefixe>:<code> »).
-async function inscrire(route, prefixe, code, champs) {
+// Code lisible et saisissable à la main : XXXX-XXXX-XXXX, sans caractères ambigus.
+const ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+function genererCode() {
+  return [...crypto.getRandomValues(new Uint8Array(12))]
+    .map((b, i) => (i && i % 4 === 0 ? "-" : "") + ALPHABET[b % ALPHABET.length]).join("");
+}
+const normaliser = (code) => code.trim().toUpperCase();
+
+async function nouvelleIdentite(nom, role) {
   const { cle, priv } = await creerIdentite();
-  code = code.trim().toUpperCase();
-  const sig = await signer(priv, `${prefixe}:${code}`);
-  const r = await fetch(route, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ ...champs, code, cle, sig }),
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.erreur || `refusé (${r.status})`);
-  const id = { cle, nom: champs.nom, role: j.role, priv };
+  const id = { cle, nom, role, priv };
   await kvSet("identite", id);
   await kvSet("chaine", { seq: -1, prec: null });
-  const info = await infoNoeud();
-  if (info?.noeud) await kvSet("noeud", info.noeud);
   return id;
 }
 
-export const rejoindre = (code, nom) => inscrire("/api/adhesion", "adhesion", code, { nom });
-export const installer = (code, entreprise, nom) =>
-  inscrire("/api/installation", "installation", code, { entreprise, nom });
+// Genèse (ADR 0002) : l'entreprise naît sur cet appareil, qui en devient le
+// premier responsable. Aucun réseau requis ; le nœud la recevra une fois invité.
+export async function creerEntreprise(entreprise, nom) {
+  const id = await nouvelleIdentite(nom, "responsable");
+  await emettre("entreprise", { nom: entreprise, responsable: nom });
+  return id;
+}
+
+// Adhésion : l'appareil signe lui-même son entrée en révélant le code. Le nœud
+// doit l'accepter tout de suite ; sinon on efface tout pour pouvoir réessayer.
+export async function rejoindre(code, nom) {
+  code = normaliser(code);
+  const id = await nouvelleIdentite(nom, null);
+  await emettre("membre", { code, nom });
+  const r = await synchroniser();
+  if (!r.ok) {
+    await reinitialiser();
+    throw new Error(r.erreur || "Nœud injoignable : réessaie avec du réseau.");
+  }
+  const h = await sha256(code);
+  id.role = (await evenements()).find((e) => e.type === "invitation" && e.corps.code_hash === h)?.corps.role;
+  await kvSet("identite", id);
+  return id;
+}
+
+// Membres d'après le journal : l'auteur de la genèse, puis chaque adhésion avec
+// le rôle de l'invitation dont elle révèle le code.
+export async function membres(evs) {
+  const roles = new Map(evs.filter((e) => e.type === "invitation").map((e) => [e.corps.code_hash, e.corps.role]));
+  const genese = evs.find((e) => e.type === "entreprise");
+  const liste = genese ? [{ cle: genese.auteur, nom: genese.corps.responsable, role: "responsable" }] : [];
+  for (const e of evs.filter((e) => e.type === "membre"))
+    liste.push({ cle: e.auteur, nom: e.corps.nom, role: roles.get(await sha256(normaliser(e.corps.code))) });
+  return liste;
+}
 
 // Infos publiques du nœud, ou null s'il est injoignable.
 export async function infoNoeud() {
@@ -90,19 +117,31 @@ export async function infoNoeud() {
   }
 }
 
-// Invitation créée par un responsable : {code, lien, valide_heures, qr_svg}.
-export async function creerInvitation(role) {
-  const id = await identite();
-  const ts = Date.now();
-  const sig = await signer(id.priv, `POST /api/invitations ${role} ${ts}`);
-  const r = await fetch("/api/invitations", {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-pointage-auth": `${id.cle}.${ts}.${sig}` },
-    body: JSON.stringify({ role, url: location.origin }),
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(j.erreur || `refusé (${r.status})`);
-  return j;
+// Invitation signée par un responsable : seul le hash du code entre dans le
+// journal, le code ne circule que dans le lien ou le QR.
+export async function creerInvitation(role, idEntreprise) {
+  const code = genererCode();
+  const valide_heures = 72;
+  await emettre("invitation", { code_hash: await sha256(code), role, expire: Date.now() + valide_heures * 3_600_000 });
+  const lien = `${location.origin}/#rejoindre=${code}&e=${idEntreprise}&v=2`;
+  return { code, lien, valide_heures, qr_svg: role === "noeud" ? null : await qr(lien) };
+}
+
+// Le QR est dessiné par le nœud ; sans lui, le code et le lien suffisent.
+async function qr(texte) {
+  try {
+    const id = await identite();
+    const ts = Date.now();
+    const sig = await signer(id.priv, `POST /api/qr ${ts}`);
+    const r = await fetch("/api/qr", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-pointage-auth": `${id.cle}.${ts}.${sig}` },
+      body: JSON.stringify({ texte }),
+    });
+    return r.ok ? (await r.json()).qr_svg : null;
+  } catch {
+    return null;
+  }
 }
 
 // Efface tout ce que l'appli garde sur ce téléphone (identité, file, journal).
@@ -123,22 +162,25 @@ export async function reinitialiser() {
 // comme une simple coupure réseau.
 // Version de l'appli annoncée par le nœud à la dernière synchro.
 export let versionAppli = null;
+// Le nœud a-t-il rejoint son entreprise ? (faux tant qu'il attend son invitation)
+export let noeudRattache = true;
 
 async function verifierNoeud() {
   const r = await fetch("/api/info", { redirect: "manual" });
   if (r.type === "opaqueredirect") return { ok: false, erreur: "Session expirée : recharge la page." };
   const info = await r.json();
   versionAppli = info.version_appli ?? null;
+  noeudRattache = !!info.installe;
   const connu = await kvGet("noeud");
   if (connu && info.noeud !== connu) return { ok: false, etranger: true };
-  return { ok: true, noeud: info.noeud };
+  return { ok: true, noeud: info.noeud, installe: !!info.installe };
 }
 
 // Crée, signe et met en file un événement. Fonctionne hors ligne.
 export async function emettre(type, corps) {
   const id = await identite();
   const ch = (await kvGet("chaine")) || { seq: -1, prec: null };
-  const ev = { v: 1, auteur: id.cle, seq: ch.seq + 1, prec: ch.prec, ts: Date.now(), type, corps };
+  const ev = { v: 2, auteur: id.cle, seq: ch.seq + 1, prec: ch.prec, ts: Date.now(), type, corps };
   const charge = JSON.stringify(ev);
   const sig = await signer(id.priv, charge);
   const hash = await sha256(charge);
@@ -180,13 +222,16 @@ export async function synchroniser() {
       rejet = j.rejet || null;
       // Les acquittés restent en file jusqu'à leur arrivée dans le journal (tiré juste après).
     }
+    // Nœud vierge qui n'a pas pris l'envoi : rien à lire, et ce n'est pas « appareil inconnu ».
+    if (!n.installe && (rejet || !attente.length)) return { ok: false, erreur: `Nœud pas encore rattaché${rejet ? ` : ${rejet}` : "."}` };
     const depuis = (await kvGet("rang")) || 0;
     const ts = Date.now();
     const sig = await signer(id.priv, `GET /api/evenements ${ts}`);
     const r = await fetch(`/api/evenements?depuis=${depuis}`, { headers: { "x-pointage-auth": `${id.cle}.${ts}.${sig}` } });
     const j = await r.json();
     // « pas membre » : le nœud ne connaît pas cette clé (nœud réinitialisé, par exemple).
-    if (r.status === 401 && j.erreur === "pas membre") return { ok: false, etranger: true };
+    if (r.status === 401 && j.erreur === "pas membre")
+      return { ok: false, etranger: true, erreur: rejet ? `Refusé par le nœud : ${rejet}` : null };
     if (!r.ok) throw new Error(j.erreur || r.status);
     // Lecture acceptée : ce nœud est bien le nôtre (appareils inscrits avant ce contrôle).
     if (!(await kvGet("noeud"))) await kvSet("noeud", n.noeud);
