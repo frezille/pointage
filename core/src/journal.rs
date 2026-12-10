@@ -81,6 +81,7 @@ const TYPES_CONNUS: [&str; 10] = [
 
 /// Ce que l'étage 1 sait de l'auteur, passé à l'étage 2.
 struct Admission<'a> {
+    hash: &'a str,
     auteur: &'a str,
     seq: i64,
     genese: bool,
@@ -95,7 +96,12 @@ pub struct Journal {
     dossier: std::path::PathBuf,
     /// Vrai seulement pendant `adopter` : la seule fenêtre où une genèse est admise.
     adoption: bool,
+    /// Sur un appareil qui rejoint : hash de la genèse attendue (le `e` de
+    /// l'invitation, ADR 0005). C'est la seule genèse qu'il admettra.
+    entreprise_attendue: Option<String>,
 }
+
+mod appareil;
 
 /// Versions de format admises pour un nouvel événement. La v1 (entreprise et
 /// membres signés par le nœud) reste lisible par `verifier_tout`.
@@ -151,7 +157,9 @@ impl Journal {
              CREATE TRIGGER IF NOT EXISTS pas_de_modif BEFORE UPDATE ON evenements
                BEGIN SELECT RAISE(ABORT, 'journal en ajout seul'); END;
              CREATE TRIGGER IF NOT EXISTS pas_de_suppr BEFORE DELETE ON evenements
-               BEGIN SELECT RAISE(ABORT, 'journal en ajout seul'); END;",
+               BEGIN SELECT RAISE(ABORT, 'journal en ajout seul'); END;
+             -- Sur un appareil : événements propres que le nœud a confirmés (ADR 0005).
+             CREATE TABLE IF NOT EXISTS confirmes (hash TEXT PRIMARY KEY);",
         )
         .map_err(|e| e.to_string())?;
         Ok(Self {
@@ -159,6 +167,7 @@ impl Journal {
             cle: SigningKey::from_bytes(&graine),
             dossier: dossier.to_path_buf(),
             adoption: false,
+            entreprise_attendue: None,
         })
     }
 
@@ -177,8 +186,8 @@ impl Journal {
             .map_err(|e| e.to_string())
     }
 
-    /// Le nœud signe et ajoute un événement à sa propre chaîne.
-    fn emettre(&mut self, type_: &str, corps: Value) -> Result<String, String> {
+    /// Signe et ajoute un événement à la chaîne de ce pair (nœud ou appareil).
+    pub fn emettre(&mut self, type_: &str, corps: Value) -> Result<String, String> {
         let auteur = self.cle_publique();
         let (seq, prec) = match self.dernier(&auteur)? {
             Some((s, h)) => (s + 1, Value::String(h)),
@@ -338,6 +347,7 @@ impl Journal {
             return Err("auteur inconnu de ce nœud".into());
         }
         let ctx = Admission {
+            hash: &hash,
             auteur,
             seq,
             genese,
@@ -400,7 +410,8 @@ impl Journal {
     ) -> Result<Option<String>, String> {
         match type_ {
             "entreprise" if ctx.genese => {
-                if !self.adoption {
+                let attendue = self.entreprise_attendue.as_deref() == Some(ctx.hash);
+                if !self.adoption && !attendue {
                     return Err("nœud pas encore rattaché à une entreprise".into());
                 }
                 if ctx.seq != 0 {
@@ -744,17 +755,17 @@ impl Journal {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn journal_vierge() -> (Journal, std::path::PathBuf) {
+    pub(crate) fn journal_vierge() -> (Journal, std::path::PathBuf) {
         let d =
             std::env::temp_dir().join(format!("pointage-test-{}", hex::encode(aleatoire::<6>())));
         std::fs::create_dir_all(&d).unwrap();
         (Journal::ouvrir(&d).unwrap(), d)
     }
 
-    fn appareil() -> (SigningKey, String) {
+    pub(crate) fn appareil() -> (SigningKey, String) {
         let k = SigningKey::from_bytes(&aleatoire::<32>());
         let pubk = hex::encode(k.verifying_key().to_bytes());
         (k, pubk)
@@ -765,7 +776,7 @@ mod tests {
         format!("{cle}.{ts}.{sig}")
     }
 
-    fn ev(
+    pub(crate) fn ev(
         k: &SigningKey,
         cle: &str,
         seq: i64,
@@ -778,11 +789,11 @@ mod tests {
         (charge, sig)
     }
 
-    fn h(e: &(String, String)) -> String {
+    pub(crate) fn h(e: &(String, String)) -> String {
         sha256_hex(e.0.as_bytes())
     }
 
-    fn invitation(
+    pub(crate) fn invitation(
         k: &SigningKey,
         cle: &str,
         seq: i64,
@@ -795,7 +806,8 @@ mod tests {
     }
 
     /// Entreprise créée sur un appareil, nœud adopté avec le code « NOEUD ».
-    fn entreprise_adoptee() -> (Journal, std::path::PathBuf, SigningKey, String, String) {
+    pub(crate) fn entreprise_adoptee() -> (Journal, std::path::PathBuf, SigningKey, String, String)
+    {
         let (mut j, d) = journal_vierge();
         let (k, cle) = appareil();
         let g = ev(
