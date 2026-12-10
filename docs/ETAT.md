@@ -13,4 +13,5 @@
 - Nœud pair muet (ADR 0002, format v2) : tests Rust d'admission (genèse seulement par adoption, invitation « nœud » exigée, code à usage unique, nœud qui ne pointe pas, v1 refusée) ; parcours testé dans Chromium headless : création sur le PC, invitation du nœud, rattachement par POINTAGE_INVITATION, invitation QR d'un technicien, code faux refusé, adhésion, journal intègre. NON VÉRIFIÉ : scan avec la caméra sur un vrai téléphone (BarcodeDetector).
 - Licence : AGPL-3.0 (décidée le 2026-12-10).
 - Ouvert : identifiants français ou anglais (docs/backlog/identifiants-anglais.md).
+- Appli Android cadrée (2026-12-10) : ADR 0003 (types extensibles, pointage en saisie manuelle pour le MVP) et ADR 0004 (stack). Rien d'implémenté.
 - Prochaine action : premier déploiement réel, puis une semaine de pointage en usage réel.

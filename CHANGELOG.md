@@ -2,6 +2,10 @@
 
 ## Non publié
 
+### Décisions
+- ADR 0003 : types d'événements extensibles (admission en deux étages, types inconnus archivés et relayés) et pointage en saisie manuelle `pointage.journee`. Pas encore implémenté.
+- ADR 0004 : appli Android en Kotlin et Jetpack Compose, cœur Rust partagé avec le nœud via UniFFI, Iroh 1.0.
+
 ### Ajouté
 - Le nœud est un pair muet (ADR 0002, format v2) : l'entreprise naît sur un appareil (genèse signée), les invitations sont signées par un responsable (seul le hash du code est journalisé), chaque appareil signe sa propre adhésion. Le nœud rejoint l'entreprise avec une invitation « nœud » donnée dans `POINTAGE_INVITATION`. Fin du code d'installation et des commandes `init` et `invite`.
 - Accueil « Créer l'entreprise » ou « Rejoindre » (code, lien ou scan de QR).
