@@ -1,0 +1,6 @@
+# Remplacer pointage.exemple.fr par ton domaine (enregistrement DNS A/AAAA vers le VPS).
+# Caddy obtient et renouvelle le certificat HTTPS tout seul.
+pointage.exemple.fr {
+	encode gzip
+	reverse_proxy 127.0.0.1:8080
+}

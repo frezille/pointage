@@ -1,0 +1,4 @@
+node/target/
+donnees/
+*.sqlite*
+noeud.cle

@@ -1,0 +1,137 @@
+// Stockage local (IndexedDB), identité de l'appareil, signature et synchro.
+
+const DB = "pointage";
+let dbp = null;
+
+function db() {
+  if (!dbp)
+    dbp = new Promise((ok, ko) => {
+      const r = indexedDB.open(DB, 1);
+      r.onupgradeneeded = () => {
+        const d = r.result;
+        d.createObjectStore("kv");
+        d.createObjectStore("attente", { keyPath: "hash" }); // signés, pas encore acquittés
+        d.createObjectStore("journal", { keyPath: "hash" }); // reçus du nœud
+      };
+      r.onsuccess = () => ok(r.result);
+      r.onerror = () => ko(r.error);
+    });
+  return dbp;
+}
+
+async function tx(store, mode, f) {
+  const d = await db();
+  return new Promise((ok, ko) => {
+    const t = d.transaction(store, mode);
+    const s = t.objectStore(store);
+    let res;
+    const r = f(s);
+    if (r) r.onsuccess = () => (res = r.result);
+    t.oncomplete = () => ok(res);
+    t.onerror = () => ko(t.error);
+  });
+}
+
+export const kvGet = (k) => tx("kv", "readonly", (s) => s.get(k));
+export const kvSet = (k, v) => tx("kv", "readwrite", (s) => s.put(v, k));
+const tous = (store) => tx(store, "readonly", (s) => s.getAll());
+
+const hex = (buf) => [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+const enc = new TextEncoder();
+export const sha256 = async (txt) => hex(await crypto.subtle.digest("SHA-256", enc.encode(txt)));
+
+export async function identite() {
+  return kvGet("identite"); // {cle, nom, role, priv: CryptoKey non exportable}
+}
+
+async function signer(priv, txt) {
+  return hex(await crypto.subtle.sign({ name: "Ed25519" }, priv, enc.encode(txt)));
+}
+
+export async function creerIdentite() {
+  // Clé privée non exportable : elle ne quitte jamais le téléphone.
+  const paire = await crypto.subtle.generateKey({ name: "Ed25519" }, false, ["sign", "verify"]);
+  const cle = hex(await crypto.subtle.exportKey("raw", paire.publicKey));
+  return { cle, priv: paire.privateKey };
+}
+
+export async function rejoindre(code, nom) {
+  const { cle, priv } = await creerIdentite();
+  code = code.trim().toUpperCase();
+  const sig = await signer(priv, `adhesion:${code}`);
+  const r = await fetch("/api/adhesion", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code, cle, nom, sig }),
+  });
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.erreur || "adhésion refusée");
+  const id = { cle, nom, role: j.role, priv };
+  await kvSet("identite", id);
+  await kvSet("chaine", { seq: -1, prec: null });
+  return id;
+}
+
+// Crée, signe et met en file un événement. Fonctionne hors ligne.
+export async function emettre(type, corps) {
+  const id = await identite();
+  const ch = (await kvGet("chaine")) || { seq: -1, prec: null };
+  const ev = { v: 1, auteur: id.cle, seq: ch.seq + 1, prec: ch.prec, ts: Date.now(), type, corps };
+  const charge = JSON.stringify(ev);
+  const sig = await signer(id.priv, charge);
+  const hash = await sha256(charge);
+  await tx("attente", "readwrite", (s) => s.put({ hash, charge, sig }));
+  await kvSet("chaine", { seq: ev.seq, prec: hash });
+  return { ...ev, hash };
+}
+
+export async function evenements() {
+  const [j, a] = await Promise.all([tous("journal"), tous("attente")]);
+  const vus = new Set(j.map((e) => e.hash));
+  const tout = [
+    ...j.map((e) => ({ ...JSON.parse(e.charge), hash: e.hash, recu_le: e.recu_le, rang: e.rang })),
+    ...a.filter((e) => !vus.has(e.hash)).map((e) => ({ ...JSON.parse(e.charge), hash: e.hash, enAttente: true })),
+  ];
+  // Ordre : rang du nœud, puis chaîne de l'auteur pour ce qui attend.
+  return tout.sort((x, y) => (x.rang ?? 1e15) - (y.rang ?? 1e15) || x.seq - y.seq);
+}
+
+export const nbEnAttente = async () => (await tous("attente")).length;
+
+// Synchro : pousse la file, puis tire le journal. Renvoie {ok, erreur?}.
+export async function synchroniser() {
+  const id = await identite();
+  if (!id) return { ok: false };
+  try {
+    const attente = (await tous("attente")).map((e) => ({ ...e, seq: JSON.parse(e.charge).seq })).sort((a, b) => a.seq - b.seq);
+    let rejet = null;
+    if (attente.length) {
+      const r = await fetch("/api/evenements", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(attente.map(({ charge, sig }) => ({ charge, sig }))),
+      });
+      const j = await r.json();
+      if (!r.ok) throw new Error(j.erreur || r.status);
+      rejet = j.rejet || null;
+      // Les acquittés restent en file jusqu'à leur arrivée dans le journal (tiré juste après).
+    }
+    const depuis = (await kvGet("rang")) || 0;
+    const ts = Date.now();
+    const sig = await signer(id.priv, `GET /api/evenements ${ts}`);
+    const r = await fetch(`/api/evenements?depuis=${depuis}`, { headers: { "x-pointage-auth": `${id.cle}.${ts}.${sig}` } });
+    const j = await r.json();
+    if (!r.ok) throw new Error(j.erreur || r.status);
+    let max = depuis;
+    await tx("journal", "readwrite", (s) => {
+      for (const e of j.evenements) { s.put(e); max = Math.max(max, e.rang); }
+    });
+    await tx("attente", "readwrite", (s) => { for (const e of j.evenements) s.delete(e.hash); });
+    await kvSet("rang", max);
+    await kvSet("derniereSynchro", Date.now());
+    await kvSet("decalage", j.heure_noeud - Date.now());
+    return rejet ? { ok: false, erreur: `Refusé par le nœud : ${rejet}` } : { ok: true };
+  } catch (e) {
+    return { ok: false, horsLigne: e instanceof TypeError, erreur: e.message };
+  }
+}

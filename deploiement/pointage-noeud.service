@@ -1,0 +1,18 @@
+[Unit]
+Description=Nœud d'entreprise Pointage
+After=network-online.target
+
+[Service]
+User=pointage
+WorkingDirectory=/opt/pointage
+ExecStart=/opt/pointage/pointage-noeud --donnees /var/lib/pointage serve --adresse 127.0.0.1:8080 --web /opt/pointage/web
+Restart=on-failure
+# Durcissement
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/pointage
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target
