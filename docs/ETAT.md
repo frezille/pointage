@@ -15,4 +15,5 @@
 - Ouvert : identifiants français ou anglais (docs/backlog/identifiants-anglais.md).
 - Appli Android cadrée (2026-12-10) : ADR 0003 (types extensibles, pointage en saisie manuelle pour le MVP) et ADR 0004 (stack). Rien d'implémenté.
 - Cœur Rust `pointage-core` (core/) extrait du nœud, sans changement de comportement (ADR 0004, étape 1) : tests Rust et JS identiques, parcours création, invitation du nœud, rattachement, chantier et `verifier` refait en local dans Chromium headless. Compilation hors Docker reproduite à l'identique (dépendances puis sources). Image Docker compilée par l'utilisateur sur sa machine (2026-12-10).
+- Admission en deux étages et `pointage.journee` (ADR 0003) : tests Rust (type inconnu, administration, journée, doublon, amplitude, correction, annulation) et JS (tests/journee.test.mjs) ; parcours headless avec le nœud : saisie, doublon refusé, correction, semaine, `verifier`. NON VÉRIFIÉ : affichage d'un type inconnu dans la PWA (aucun client ne sait encore en émettre) et saisie sur un vrai téléphone.
 - Prochaine action : premier déploiement réel, puis une semaine de pointage en usage réel.
