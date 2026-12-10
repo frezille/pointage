@@ -42,6 +42,7 @@ const LIEUX: [&str; 4] = ["atelier", "domicile", "chantier", "autre"];
 pub struct Journal {
     db: Connection,
     cle: SigningKey,
+    dossier: std::path::PathBuf,
 }
 
 impl Journal {
@@ -78,7 +79,7 @@ impl Journal {
                BEGIN SELECT RAISE(ABORT, 'journal en ajout seul'); END;",
         )
         .map_err(|e| e.to_string())?;
-        Ok(Self { db, cle: SigningKey::from_bytes(&graine) })
+        Ok(Self { db, cle: SigningKey::from_bytes(&graine), dossier: dossier.to_path_buf() })
     }
 
     pub fn cle_publique(&self) -> String {
@@ -346,6 +347,19 @@ impl Journal {
         .map_err(|e| e.to_string())?
         .collect::<Result<_, _>>()
         .map_err(|e| e.to_string())
+    }
+
+    /// Copie cohérente (VACUUM INTO) du journal et de la clé du nœud, possible à chaud.
+    pub fn sauvegarder(&self, vers: &Path) -> Result<String, String> {
+        let stamp = now_ms() / 1000;
+        let rep = vers.join(format!("pointage-{stamp}"));
+        std::fs::create_dir_all(&rep).map_err(|e| e.to_string())?;
+        let cible = rep.join("journal.sqlite");
+        self.db
+            .execute("VACUUM INTO ?1", [cible.to_string_lossy()])
+            .map_err(|e| e.to_string())?;
+        std::fs::copy(self.dossier.join("noeud.cle"), rep.join("noeud.cle")).map_err(|e| e.to_string())?;
+        Ok(rep.to_string_lossy().into_owned())
     }
 
     /// Revérifie l'intégralité du journal (signatures, hash, chaînes).

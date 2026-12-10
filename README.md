@@ -24,40 +24,35 @@ Pas encore fait : photos et documents, invitation par QR, récap hebdo signé et
 
 Le texte JSON est signé tel quel (champ `charge`), et son hash SHA-256 sert d'identifiant. Il n'y a pas de canonicalisation à gérer. Types : `entreprise`, `membre` (émis par le nœud seulement), `canal.creation`, `canal.cloture`, `canal.reouverture`, `pointage`, `correction`, `oubli`.
 
-## Déploiement sur un VPS (Debian/Ubuntu)
+## Déploiement sur la VM du NAS (Docker / Portainer)
 
-Prérequis : un VPS, un nom de domaine avec un enregistrement DNS A/AAAA vers le VPS, et les ports 80 et 443 ouverts.
+Il faut Docker et Compose sur la VM, ainsi qu'un tunnel (Cloudflare Tunnel ou équivalent) qui expose un sous-domaine en HTTPS. Le HTTPS est obligatoire pour que la PWA garde sa clé et fonctionne hors ligne.
 
 ```sh
-# 1. Outils
-sudo apt install -y build-essential sqlite3 caddy git
-curl https://sh.rustup.rs -sSf | sh -s -- -y && . ~/.cargo/env
-
-# 2. Compilation
-git clone https://github.com/ProtoGulix/pointage && cd pointage/node
-cargo build --release
-
-# 3. Installation
-sudo useradd --system --home /var/lib/pointage pointage
-sudo mkdir -p /opt/pointage /var/lib/pointage && sudo chown pointage: /var/lib/pointage
-sudo cp target/release/pointage-noeud /opt/pointage/ && sudo cp -r ../web /opt/pointage/
-
-# 4. Entité entreprise + première invitation (toi, responsable)
-sudo -u pointage /opt/pointage/pointage-noeud --donnees /var/lib/pointage init --entreprise "Nom de l'entreprise"
-sudo -u pointage /opt/pointage/pointage-noeud --donnees /var/lib/pointage invite --role responsable --url https://pointage.ton-domaine.fr
-
-# 5. Service + HTTPS
-sudo cp ../deploiement/pointage-noeud.service /etc/systemd/system/
-sudo systemctl enable --now pointage-noeud
-sudo cp ../deploiement/Caddyfile /etc/caddy/Caddyfile   # remplacer le domaine dedans
-sudo systemctl reload caddy
+git clone https://github.com/ProtoGulix/pointage && cd pointage
+# Éditer docker-compose.yml : ENTREPRISE (nom), et le réseau du tunnel si besoin
+docker compose up -d --build
 ```
 
-Ouvre ensuite le lien d'invitation dans Chrome sur le téléphone, saisis ton prénom, puis « Ajouter à l'écran d'accueil ».
+Le nœud écoute sur le port 8080 du conteneur. Fais pointer le tunnel vers `http://<ip-de-la-vm>:8080`, ou vers `http://pointage:8080` si le tunnel tourne en conteneur sur le même réseau Docker (voir les commentaires du compose). La stack apparaît ensuite dans Portainer.
 
-Pour inviter un technicien : `invite --role technicien --url https://…` (code à usage unique, valable 72 h par défaut).
+Pour ton invitation de responsable :
 
-**Sauvegarde** : `deploiement/sauvegarde.sh` produit une archive chiffrée avec [age](https://age-encryption.org) du journal et de la clé du nœud. Mets-la en cron et copie-la hors site. Sans `noeud.cle`, le journal reste vérifiable, mais le nœud ne peut plus signer d'adhésions.
+```sh
+docker exec pointage pointage-noeud --donnees /donnees invite --role responsable --url https://pointage.ton-domaine.fr
+```
+
+Ouvre le lien dans Chrome sur le téléphone, saisis ton prénom, puis « Ajouter à l'écran d'accueil ». Pour inviter un technicien, c'est la même commande avec `--role technicien` (le code est à usage unique et valable 72 h par défaut).
+
+**Mise à jour** : `git pull && docker compose up -d --build`. Le volume `pointage-donnees` est conservé.
+
+**Sauvegarde** : `docker exec pointage pointage-noeud --donnees /donnees sauvegarde --vers /donnees/sauvegardes` fait une copie cohérente à chaud du journal et de la clé du nœud. Copie ensuite ce dossier hors du NAS, chiffré. Sans `noeud.cle`, le journal reste vérifiable, mais le nœud ne peut plus signer d'adhésions.
+
+**Vérification d'intégrité** : `docker exec pointage pointage-noeud --donnees /donnees verifier`.
+
+### Variante VPS sans Docker
+
+`deploiement/Caddyfile` et `deploiement/pointage-noeud.service` servent au cas d'un VPS avec Caddy et systemd : `cargo build --release` dans `node/`, puis lancer le binaire avec `--donnees /var/lib/pointage serve --web ./web`.
 
 ## Développement
 

@@ -1,0 +1,24 @@
+# Stack du nœud d'entreprise. Utilisable telle quelle avec `docker compose up -d --build`
+# ou collée dans Portainer (Stacks > Add stack) une fois l'image construite.
+services:
+  pointage:
+    build: .
+    image: pointage-noeud:latest
+    container_name: pointage
+    restart: unless-stopped
+    environment:
+      ENTREPRISE: "Nom de l'entreprise"   # utilisé seulement au tout premier démarrage
+    volumes:
+      - pointage-donnees:/donnees          # journal + clé du nœud : à sauvegarder
+    ports:
+      - "8080:8080"                        # à retirer si le tunnel est sur le même réseau Docker
+    # Si ton tunnel (cloudflared, etc.) tourne dans un conteneur, mets-les sur le même
+    # réseau et pointe le tunnel vers http://pointage:8080 :
+    # networks: [tunnel]
+
+volumes:
+  pointage-donnees:
+
+# networks:
+#   tunnel:
+#     external: true

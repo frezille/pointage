@@ -43,7 +43,7 @@ async fn main() {
     std::fs::create_dir_all(&donnees).expect("création du dossier de données");
     let mut j = Journal::ouvrir(&donnees).expect("ouverture du journal");
 
-    let commande = args.iter().skip(1).map(String::as_str).find(|a| ["init", "invite", "verifier", "serve"].contains(a));
+    let commande = args.iter().skip(1).map(String::as_str).find(|a| ["init", "invite", "verifier", "sauvegarde", "serve"].contains(a));
     match commande {
         Some("init") => {
             let nom = arg(&args, "--entreprise").expect("--entreprise \"Nom\" requis");
@@ -72,6 +72,16 @@ async fn main() {
                 std::process::exit(1);
             }
         },
+        Some("sauvegarde") => {
+            let vers = PathBuf::from(arg(&args, "--vers").expect("--vers DOSSIER requis"));
+            match j.sauvegarder(&vers) {
+                Ok(f) => println!("Sauvegarde écrite : {f}"),
+                Err(e) => {
+                    eprintln!("Erreur : {e}");
+                    std::process::exit(1);
+                }
+            }
+        }
         Some("serve") => {
             let adresse = arg(&args, "--adresse").unwrap_or_else(|| "127.0.0.1:8080".into());
             let web = arg(&args, "--web").unwrap_or_else(|| "./web".into());
@@ -92,6 +102,7 @@ async fn main() {
                  \x20 init --entreprise \"Nom\"              crée l'entité entreprise (une fois)\n\
                  \x20 invite --role responsable|technicien [--valide-heures 72] [--url https://…]\n\
                  \x20 verifier                              revérifie tout le journal\n\
+                 \x20 sauvegarde --vers DIR                 copie cohérente du journal + clé du nœud\n\
                  \x20 serve [--adresse 127.0.0.1:8080] [--web ./web]"
             );
             std::process::exit(2);
