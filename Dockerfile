@@ -1,10 +1,15 @@
 # Image du nœud d'entreprise : binaire Rust + PWA.
 FROM rust:1-bookworm AS build
 WORKDIR /src
-COPY node/Cargo.toml node/Cargo.lock ./
-RUN mkdir src && echo 'fn main(){}' > src/main.rs && cargo build --release && rm -rf src
-COPY node/src ./src
-RUN touch src/main.rs && cargo build --release
+# Dépendances d'abord (couche en cache), avec des sources vides.
+COPY Cargo.toml Cargo.lock ./
+COPY core/Cargo.toml core/
+COPY node/Cargo.toml node/
+RUN mkdir core/src node/src && touch core/src/lib.rs && echo 'fn main(){}' > node/src/main.rs \
+    && cargo build --release -p pointage-noeud && rm -rf core/src node/src
+COPY core/src core/src
+COPY node/src node/src
+RUN touch core/src/lib.rs node/src/main.rs && cargo build --release -p pointage-noeud
 
 FROM debian:bookworm-slim
 RUN \

@@ -14,4 +14,5 @@
 - Licence : AGPL-3.0 (décidée le 2026-12-10).
 - Ouvert : identifiants français ou anglais (docs/backlog/identifiants-anglais.md).
 - Appli Android cadrée (2026-12-10) : ADR 0003 (types extensibles, pointage en saisie manuelle pour le MVP) et ADR 0004 (stack). Rien d'implémenté.
+- Cœur Rust `pointage-core` (core/) extrait du nœud, sans changement de comportement (ADR 0004, étape 1) : tests Rust et JS identiques, parcours création, invitation du nœud, rattachement, chantier et `verifier` refait en local dans Chromium headless. Compilation hors Docker reproduite à l'identique (dépendances puis sources). NON VÉRIFIÉ : `docker build` complet (registre Docker saturé dans l'environnement de test).
 - Prochaine action : premier déploiement réel, puis une semaine de pointage en usage réel.

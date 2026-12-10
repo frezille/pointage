@@ -10,7 +10,8 @@ Pointage est une application libre de terrain pour les PME de maintenance : chaq
 
 Étape 0 (en cours) : le nœud d'entreprise et le pointage.
 
-    node/         nœud d'entreprise (Rust, axum, SQLite) : entité entreprise, membres, journal signé
+    core/         cœur Rust partagé (pointage-core) : format du journal, signatures, admission, SQLite
+    node/         nœud d'entreprise (Rust, axum) : sert l'API et la PWA, s'appuie sur core/
     web/          PWA Android (JS sans framework, sans build) : pointage hors ligne, semaine, export
     tests/        tests du calcul des heures (Node)
     deploiement/  fichiers génériques de déploiement (entrypoint, Caddy, systemd)
@@ -37,7 +38,7 @@ Cible : application Android native et synchronisation pair à pair (Iroh, p2pand
 
 ## 4. Format du journal
 
-Un événement est un texte JSON signé tel quel (champ charge) ; son identifiant est le SHA-256 de ce texte. Champs : v, auteur, seq, prec, ts, type, corps. Types et règles d'admission : node/src/journal.rs. Toute évolution du format incrémente v et reste lisible par l'ancien code de vérification (commande verifier).
+Un événement est un texte JSON signé tel quel (champ charge) ; son identifiant est le SHA-256 de ce texte. Champs : v, auteur, seq, prec, ts, type, corps. Types et règles d'admission : core/src/journal.rs. Toute évolution du format incrémente v et reste lisible par l'ancien code de vérification (commande verifier).
 
 ## 5. Économie de tokens
 

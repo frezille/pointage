@@ -519,17 +519,25 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
+name = "pointage-core"
+version = "0.1.0"
+dependencies = [
+ "ed25519-dalek",
+ "hex",
+ "rusqlite",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "pointage-noeud"
 version = "0.1.0"
 dependencies = [
  "axum",
- "ed25519-dalek",
- "hex",
+ "pointage-core",
  "qrcode",
- "rusqlite",
  "serde",
  "serde_json",
- "sha2",
  "time",
  "tokio",
  "tower-http",
