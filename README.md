@@ -72,3 +72,7 @@ node tests/heures.test.mjs                               # calcul des heures
 ## Contribuer
 
 Les règles du projet sont dans [CLAUDE.md](CLAUDE.md) : branches `develop` et `feat/…`, Conventional Commits, `scripts/check.sh` avant chaque commit, et aucun réglage propre à une installation dans le dépôt. Pour activer les hooks : `git config core.hooksPath .githooks` (il faut aussi [gitleaks](https://github.com/gitleaks/gitleaks)).
+
+## Licence
+
+AGPL-3.0 : voir [LICENSE](LICENSE).

@@ -8,6 +8,9 @@
 - Déploiement Docker (`docker-compose.yml`, `.env.example`).
 - Règles du projet (CLAUDE.md), hooks git, `scripts/check.sh`, CI avec gitleaks.
 
+### Licence
+- AGPL-3.0.
+
 ### Sécurité
 - Export CSV : cellules commençant par =, +, -, @ neutralisées.
 - Port publié limité à 127.0.0.1 par défaut.

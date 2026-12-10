@@ -76,7 +76,7 @@ Pointage est un produit libre : tout ce qui est versionné est potentiellement p
 1. Avant chaque étape, propose un plan court et attends la validation avant d'écrire du code.
 2. Ne dépasse pas le périmètre de l'étape en cours. Toute idée hors périmètre va dans docs/backlog.
 3. Signale ce qui n'a pas pu être vérifié, cite la source quand tu t'appuies sur une documentation, vérifie les versions actuelles des bibliothèques avant de les figer.
-4. Demande l'accord de l'utilisateur avant : d'ajouter ou changer une dépendance ou une licence, de modifier le format du journal ou une API, de toucher au réseau ou au déploiement, de contredire un ADR.
+4. Demande l'accord de l'utilisateur avant : d'ajouter ou changer une dépendance, changer la licence (AGPL-3.0), de modifier le format du journal ou une API, de toucher au réseau ou au déploiement, de contredire un ADR.
 5. Après chaque tâche : mets à jour docs/ETAT.md et le CHANGELOG (section « Non publié ») dans le même commit.
 6. Un changement visible par l'utilisateur (écran, commande d'installation, de mise à jour ou de sauvegarde) met à jour le README dans la même branche.
 
