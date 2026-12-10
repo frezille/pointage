@@ -8,15 +8,16 @@ mod journal;
 
 use axum::{
     Json, Router,
-    extract::{Query, State},
+    extract::{Query, Request, State},
     http::{HeaderMap, StatusCode},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
 use journal::{Journal, now_ms};
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{path::PathBuf, sync::Arc};
+use std::{path::PathBuf, sync::Arc, time::Instant};
 use tokio::sync::Mutex;
 use tower_http::services::ServeDir;
 
@@ -102,9 +103,10 @@ async fn main() {
                 .route("/api/adhesion", post(adhesion))
                 .route("/api/evenements", post(publier).get(lire))
                 .fallback_service(ServeDir::new(web))
+                .layer(middleware::from_fn(journaliser))
                 .with_state(etat);
             let l = tokio::net::TcpListener::bind(&adresse).await.expect("bind");
-            println!("Nœud en écoute sur http://{adresse}");
+            log(format_args!("nœud en écoute sur http://{adresse}"));
             axum::serve(l, app).await.unwrap();
         }
         _ => {
@@ -119,6 +121,49 @@ async fn main() {
             std::process::exit(2);
         }
     }
+}
+
+// ---------- logs de diagnostic ----------
+// Anonymes : ni nom, ni code d'invitation, ni adresse IP, ni contenu d'événement.
+// Une clé d'appareil n'apparaît que tronquée, assez pour suivre un appareil
+// dans les logs sans l'identifier.
+
+/// Les 8 premiers caractères d'une clé publique (ou « ? » si absente).
+fn court(cle: &str) -> &str {
+    let c = cle.get(..8).unwrap_or(cle);
+    if c.is_empty() { "?" } else { c }
+}
+
+fn log(ligne: std::fmt::Arguments) {
+    let t = time::OffsetDateTime::now_utc()
+        .format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default();
+    println!("{t} {ligne}");
+}
+
+/// Une ligne par appel d'API, et par fichier statique en erreur. Le chemin seul :
+/// la chaîne de requête et les en-têtes ne sont jamais journalisés.
+async fn journaliser(req: Request, next: Next) -> Response {
+    let methode = req.method().clone();
+    let chemin = req.uri().path().to_string();
+    let debut = Instant::now();
+    let rep = next.run(req).await;
+    let statut = rep.status();
+    if chemin.starts_with("/api/") || statut.is_client_error() || statut.is_server_error() {
+        let ms = debut.elapsed().as_millis();
+        log(format_args!(
+            "{methode} {chemin} {} {ms} ms",
+            statut.as_u16()
+        ));
+    }
+    rep
+}
+
+/// Auteur et numéro d'un événement, pour les logs, sans rien lire d'autre.
+fn auteur_seq(charge: &str) -> (String, String) {
+    let ev: Value = serde_json::from_str(charge).unwrap_or_default();
+    let auteur = ev["auteur"].as_str().map(|a| court(a).to_string());
+    (auteur.unwrap_or_else(|| "?".into()), ev["seq"].to_string())
 }
 
 /// Infos publiques : nom de l'entreprise et clé du nœud.
@@ -143,11 +188,20 @@ struct Adhesion {
 async fn adhesion(State(e): State<Etat>, Json(a): Json<Adhesion>) -> Result<Json<Value>, Erreur> {
     let mut j = e.lock().await;
     let msg = format!("adhesion:{}", a.code);
-    journal::verifier_sig(&a.cle, msg.as_bytes(), &a.sig)
-        .map_err(|x| err(StatusCode::BAD_REQUEST, x))?;
+    let appareil = court(&a.cle);
+    journal::verifier_sig(&a.cle, msg.as_bytes(), &a.sig).map_err(|x| {
+        log(format_args!("adhésion refusée appareil={appareil} : {x}"));
+        err(StatusCode::BAD_REQUEST, x)
+    })?;
     let role = j
         .consommer_invitation(&a.code, &a.cle, a.nom.trim())
-        .map_err(|x| err(StatusCode::FORBIDDEN, x))?;
+        .map_err(|x| {
+            log(format_args!("adhésion refusée appareil={appareil} : {x}"));
+            err(StatusCode::FORBIDDEN, x)
+        })?;
+    log(format_args!(
+        "adhésion acceptée appareil={appareil} rôle={role}"
+    ));
     Ok(Json(json!({ "role": role })))
 }
 
@@ -166,14 +220,21 @@ async fn publier(
 ) -> Result<Json<Value>, Erreur> {
     let mut j = e.lock().await;
     let mut acquis = vec![];
+    let total = lot.len();
     for ev in lot {
         match j.ajouter(&ev.charge, &ev.sig) {
             Ok(r) => acquis.push(r),
             Err(x) => {
+                let (auteur, seq) = auteur_seq(&ev.charge);
+                log(format_args!(
+                    "lot refusé appareil={auteur} seq={seq} ({}/{total} acquis) : {x}",
+                    acquis.len()
+                ));
                 return Ok(Json(json!({ "acquis": acquis, "rejet": x })));
             }
         }
     }
+    log(format_args!("lot reçu : {total} événement(s)"));
     Ok(Json(json!({ "acquis": acquis })))
 }
 
@@ -193,10 +254,33 @@ async fn lire(
         .get("x-pointage-auth")
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "authentification manquante"))?;
-    j.authentifier(auth, "GET /api/evenements")
-        .map_err(|x| err(StatusCode::UNAUTHORIZED, x))?;
+    j.authentifier(auth, "GET /api/evenements").map_err(|x| {
+        let appareil = court(auth.split('.').next().unwrap_or(""));
+        log(format_args!("lecture refusée appareil={appareil} : {x}"));
+        err(StatusCode::UNAUTHORIZED, x)
+    })?;
     let evs = j
         .lire_depuis(q.depuis.unwrap_or(0))
         .map_err(|x| err(StatusCode::INTERNAL_SERVER_ERROR, x))?;
     Ok(Json(json!({ "evenements": evs, "heure_noeud": now_ms() })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn court_tronque_sans_paniquer() {
+        assert_eq!(court("0123456789abcdef"), "01234567");
+        assert_eq!(court("abc"), "abc");
+        assert_eq!(court(""), "?");
+        assert_eq!(court("éééééé"), "éééé");
+    }
+
+    #[test]
+    fn auteur_seq_ne_lit_que_l_auteur_et_le_numero() {
+        let c = r#"{"auteur":"0123456789abcdef","seq":4,"corps":{"nom":"x"}}"#;
+        assert_eq!(auteur_seq(c), ("01234567".into(), "4".into()));
+        assert_eq!(auteur_seq("pas du json"), ("?".into(), "null".into()));
+    }
 }

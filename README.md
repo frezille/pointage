@@ -56,6 +56,12 @@ Ouvre le lien dans Chrome sur le téléphone, saisis ton prénom, puis « Ajoute
 
 **Vérification d'intégrité** : `docker exec pointage pointage-noeud --donnees /donnees verifier`.
 
+**Diagnostic** : `docker logs pointage` montre une ligne par appel d'API (méthode, chemin, statut, durée) et la raison de chaque adhésion, envoi ou lecture refusés. Les logs sont anonymes : ni nom, ni code d'invitation, ni adresse IP, ni contenu de pointage. Un appareil n'y apparaît que par les 8 premiers caractères de sa clé.
+
+**Appareil inconnu du nœud** (nœud réinitialisé, ou téléphone inscrit ailleurs) : l'appli affiche « Appareil inconnu de ce nœud » avec un bouton « Réinitialiser ». Il efface les données de l'appli sur le téléphone, y compris les pointages non envoyés, puis rouvre l'adhésion. Ouvrir d'abord le lien d'invitation permet d'avoir le code prérempli.
+
+**Proxy d'authentification devant le nœud** : quand sa session expire, l'appli affiche « Session expirée : recharge la page ». Le pointage continue hors ligne en attendant.
+
 ### Variante VPS sans Docker
 
 `deploiement/Caddyfile` et `deploiement/pointage-noeud.service` servent au cas d'un VPS avec Caddy et systemd : `cargo build --release` dans `node/`, puis lancer le binaire avec `--donnees /var/lib/pointage serve --web ./web`.

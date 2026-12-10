@@ -5,7 +5,9 @@
 - Fait : nœud (journal signé, entreprise, membres, invitations), PWA de pointage, Docker, règles du projet.
 - Testé : calcul des heures (tests/), parcours complet dans Chrome headless, image Docker d'exécution.
 - Vérifié par l'utilisateur : compilation Docker sur sa machine. Adhésion impossible en HTTP hors localhost (contexte non sécurisé), message affiché.
-- NON VÉRIFIÉ : usage sur un vrai téléphone Android.
+- Vérifié par l'utilisateur (2026-12-10) : adhésion et synchro sur un vrai téléphone Android, derrière un tunnel HTTPS avec proxy d'authentification.
+- Diagnostic : logs anonymes du nœud ; écran « appareil inconnu » avec réinitialisation, testé dans Chromium headless (nœud remplacé, appareil inscrit avant ou après le contrôle).
+- NON VÉRIFIÉ : message « session expirée » derrière un vrai proxy d'authentification (seulement raisonné sur le comportement de fetch avec redirect "manual").
 - Licence : AGPL-3.0 (décidée le 2026-12-10).
 - Ouvert : identifiants français ou anglais (docs/backlog/identifiants-anglais.md).
 - Prochaine action : premier déploiement réel, puis une semaine de pointage en usage réel.

@@ -21,6 +21,7 @@ let evs = [];
 let vue = "pointer";
 let semaine = H.lundi(Date.now()).getTime();
 let message = null;
+let etranger = false; // cet appareil n'est pas membre du nœud joint
 
 // ---------- état dérivé du journal ----------
 function canaux() {
@@ -50,7 +51,8 @@ async function recharger() {
 
 async function synchro() {
   const r = await S.synchroniser();
-  message = r.ok ? null : r.horsLigne ? null : r.erreur;
+  etranger = !!r.etranger;
+  message = r.ok || r.horsLigne || r.etranger ? null : r.erreur;
   await recharger();
 }
 
@@ -305,6 +307,18 @@ function vueAdhesion() {
     h("button", { class: "principal", type: "submit", disabled: !securise }, "Rejoindre")));
 }
 
+// Appareil inconnu du nœud : seule issue, repartir de zéro puis rejoindre.
+function vueEtranger() {
+  return h("p", { class: "alerte" }, "Appareil inconnu de ce nœud. ",
+    h("button", { class: "lien", onclick: async () => {
+      const n = await S.nbEnAttente();
+      const perte = n ? ` ${n} pointage(s) non envoyé(s) seront perdus.` : "";
+      if (!confirm(`Effacer les données de ce téléphone pour rejoindre à nouveau ?${perte}`)) return;
+      await S.reinitialiser();
+      location.reload(); // garde le #rejoindre=… éventuel
+    } }, "Réinitialiser"));
+}
+
 // ---------- rendu ----------
 async function rendre() {
   const app = $("#app");
@@ -314,6 +328,7 @@ async function rendre() {
   $("#synchro").textContent = attente ? `${attente} en attente d'envoi` : "à jour";
   $("#synchro").className = attente ? "attente" : "";
   if (message) app.append(h("p", { class: "alerte" }, message));
+  if (etranger && moi) app.append(vueEtranger());
   if (!moi) return app.append(vueAdhesion());
   const onglets = { pointer: "Pointer", semaine: "Semaine", journal: "Journal", chantiers: "Chantiers" };
   $("nav").replaceChildren(...Object.entries(onglets).map(([k, l]) =>

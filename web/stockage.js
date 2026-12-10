@@ -69,7 +69,34 @@ export async function rejoindre(code, nom) {
   const id = { cle, nom, role: j.role, priv };
   await kvSet("identite", id);
   await kvSet("chaine", { seq: -1, prec: null });
+  const info = await (await fetch("/api/info")).json().catch(() => ({}));
+  if (info.noeud) await kvSet("noeud", info.noeud);
   return id;
+}
+
+// Efface tout ce que l'appli garde sur ce téléphone (identité, file, journal).
+export async function reinitialiser() {
+  if (dbp) (await dbp).close();
+  dbp = null;
+  await new Promise((ok, ko) => {
+    const r = indexedDB.deleteDatabase(DB);
+    r.onsuccess = ok;
+    r.onerror = () => ko(r.error);
+    r.onblocked = ok; // une autre fenêtre ouverte : la base sera supprimée à sa fermeture
+  });
+}
+
+// Vérifie que le nœud joint est celui que cet appareil a rejoint.
+// Un proxy d'authentification devant le nœud répond par une redirection quand
+// sa session a expiré : sans redirect "manual", fetch la suivrait et échouerait
+// comme une simple coupure réseau.
+async function verifierNoeud() {
+  const r = await fetch("/api/info", { redirect: "manual" });
+  if (r.type === "opaqueredirect") return { ok: false, erreur: "Session expirée : recharge la page." };
+  const info = await r.json();
+  const connu = await kvGet("noeud");
+  if (connu && info.noeud !== connu) return { ok: false, etranger: true };
+  return { ok: true, noeud: info.noeud };
 }
 
 // Crée, signe et met en file un événement. Fonctionne hors ligne.
@@ -103,6 +130,8 @@ export async function synchroniser() {
   const id = await identite();
   if (!id) return { ok: false };
   try {
+    const n = await verifierNoeud();
+    if (!n.ok) return n;
     const attente = (await tous("attente")).map((e) => ({ ...e, seq: JSON.parse(e.charge).seq })).sort((a, b) => a.seq - b.seq);
     let rejet = null;
     if (attente.length) {
@@ -121,7 +150,11 @@ export async function synchroniser() {
     const sig = await signer(id.priv, `GET /api/evenements ${ts}`);
     const r = await fetch(`/api/evenements?depuis=${depuis}`, { headers: { "x-pointage-auth": `${id.cle}.${ts}.${sig}` } });
     const j = await r.json();
+    // « pas membre » : le nœud ne connaît pas cette clé (nœud réinitialisé, par exemple).
+    if (r.status === 401 && j.erreur === "pas membre") return { ok: false, etranger: true };
     if (!r.ok) throw new Error(j.erreur || r.status);
+    // Lecture acceptée : ce nœud est bien le nôtre (appareils inscrits avant ce contrôle).
+    if (!(await kvGet("noeud"))) await kvSet("noeud", n.noeud);
     let max = depuis;
     await tx("journal", "readwrite", (s) => {
       for (const e of j.evenements) { s.put(e); max = Math.max(max, e.rang); }
