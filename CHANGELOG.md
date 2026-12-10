@@ -33,6 +33,7 @@
 - PWA : rechargement automatique quand le nœud sert une nouvelle version de l'appli (empreinte des fichiers exposée par `/api/info`), sauf pendant une saisie.
 
 ### Corrigé
+- Image du nœud : caches de compilation (registre cargo, target) en caches BuildKit, pour que les reconstructions successives ne fassent plus grossir le disque ; `.dockerignore` élargi ; `docker image prune -f` documenté après une mise à jour.
 - Mise à jour de l'appli : les fichiers sont servis en « no-cache » et le service worker revalide, pour qu'un proxy ou le navigateur ne serve plus une ancienne version après une mise à jour.
 - Adhésion : message explicite quand la page n'est pas en HTTPS, au lieu d'un bouton grisé.
 - PWA : un appareil inconnu du nœud (nœud réinitialisé) n'est plus bloqué sur « pas membre » : bouton « Réinitialiser » pour rejoindre à nouveau.

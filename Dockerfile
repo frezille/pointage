@@ -1,20 +1,21 @@
 # Image du nœud d'entreprise : binaire Rust + PWA.
 FROM rust:1-bookworm AS build
 WORKDIR /src
-# Dépendances d'abord (couche en cache), avec des sources vides.
 COPY Cargo.toml Cargo.lock ./
-COPY core/Cargo.toml core/
-COPY node/Cargo.toml node/
-RUN mkdir core/src node/src && touch core/src/lib.rs && echo 'fn main(){}' > node/src/main.rs \
-    && cargo build --release -p pointage-noeud && rm -rf core/src node/src
-COPY core/src core/src
-COPY node/src node/src
-RUN touch core/src/lib.rs node/src/main.rs && cargo build --release -p pointage-noeud
+COPY core core
+COPY node node
+# Registre cargo et dossier target en caches BuildKit : réutilisés d'un build à
+# l'autre, ils n'entrent dans aucune couche d'image et ne se dupliquent donc pas
+# à chaque reconstruction. Le binaire est copié hors du cache pour l'étape suivante.
+RUN --mount=type=cache,id=pointage-cargo-registry,target=/usr/local/cargo/registry \
+    --mount=type=cache,id=pointage-cargo-target,target=/src/target \
+    cargo build --release -p pointage-noeud \
+    && cp target/release/pointage-noeud /usr/local/bin/pointage-noeud
 
 FROM debian:bookworm-slim
 RUN \
     useradd --system --uid 10001 pointage && mkdir /donnees && chown pointage /donnees
-COPY --from=build /src/target/release/pointage-noeud /usr/local/bin/
+COPY --from=build /usr/local/bin/pointage-noeud /usr/local/bin/
 COPY web /app/web
 COPY deploiement/entrypoint.sh /usr/local/bin/
 USER pointage

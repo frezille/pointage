@@ -1,2 +1,8 @@
-target/
+# Seuls Cargo.*, core/, node/, web/ et deploiement/ servent au build.
+**/target/
 .git/
+private/
+docs/
+tests/
+*.md
+.env
