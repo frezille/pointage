@@ -40,6 +40,8 @@ Tous les réglages d'installation sont dans `.env`, qui n'est jamais versionné.
 - `POINTAGE_ADRESSE` et `POINTAGE_PORT` : où le nœud est publié sur l'hôte (`127.0.0.1:8080` par défaut). Change le port s'il est déjà pris.
 - `COMPOSE_FILE` et `POINTAGE_RESEAU` (optionnels) : rattachent le nœud au réseau Docker d'un tunnel ou d'un proxy en conteneur, qui le joint alors sur `http://pointage:8080`.
 
+**HTTPS obligatoire.** Sur une adresse en `http://` autre que `localhost` (une IP du réseau local par exemple), Chrome bloque la clé de signature et l'adhésion est impossible. Il faut passer par le proxy ou le tunnel HTTPS. La clé est liée à l'adresse de l'appli : un téléphone qui change d'adresse doit être invité de nouveau. Il vaut donc mieux fixer l'adresse définitive avant d'inviter.
+
 Pour l'invitation du premier responsable :
 
 ```sh

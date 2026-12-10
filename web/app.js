@@ -282,7 +282,9 @@ function vueChantiers() {
 // ---------- adhésion ----------
 function vueAdhesion() {
   const code = new URLSearchParams(location.hash.slice(1)).get("rejoindre") || "";
-  const support = crypto.subtle && "generateKey" in crypto.subtle;
+  // Sans contexte sécurisé (HTTPS ou localhost), le navigateur masque crypto.subtle :
+  // pas de clé de signature possible, donc pas d'adhésion.
+  const securise = window.isSecureContext && !!crypto.subtle;
   return h("section", {}, h("form", { class: "carte", onsubmit: async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
@@ -296,9 +298,11 @@ function vueAdhesion() {
     }
   } }, h("h2", {}, "Rejoindre l'entreprise"),
     h("p", { class: "petit" }, "Une clé de signature est créée sur ce téléphone. Elle ne le quitte jamais."),
+    !securise ? h("p", { class: "alerte" }, `Connexion non sécurisée (${location.protocol}//${location.host}) : `
+      + "le navigateur bloque la clé de signature. Ouvre l'appli en HTTPS.") : null,
     h("input", { name: "nom", placeholder: "Ton prénom", required: true }),
     h("input", { name: "code", placeholder: "Code d'invitation", value: code, required: true }),
-    h("button", { class: "principal", type: "submit", disabled: !support }, "Rejoindre")));
+    h("button", { class: "principal", type: "submit", disabled: !securise }, "Rejoindre")));
 }
 
 // ---------- rendu ----------

@@ -11,6 +11,9 @@
 ### Licence
 - AGPL-3.0.
 
+### Corrigé
+- Adhésion : message explicite quand la page n'est pas en HTTPS, au lieu d'un bouton grisé.
+
 ### Sécurité
 - Export CSV : cellules commençant par =, +, -, @ neutralisées.
 - Port publié limité à 127.0.0.1 par défaut.
