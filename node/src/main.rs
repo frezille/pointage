@@ -9,7 +9,7 @@ mod journal;
 use axum::{
     Json, Router,
     extract::{Query, Request, State},
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
@@ -118,6 +118,7 @@ async fn main() {
                 .route("/api/invitations", post(inviter))
                 .route("/api/evenements", post(publier).get(lire))
                 .fallback_service(ServeDir::new(web))
+                .layer(middleware::from_fn(revalider_coquille))
                 .layer(middleware::from_fn(journaliser))
                 .with_state(etat);
             let l = tokio::net::TcpListener::bind(&adresse).await.expect("bind");
@@ -170,6 +171,19 @@ async fn journaliser(req: Request, next: Next) -> Response {
             "{methode} {chemin} {} {ms} ms",
             statut.as_u16()
         ));
+    }
+    rep
+}
+
+/// Fichiers de l'appli : « no-cache » oblige le navigateur et tout proxy
+/// devant le nœud à revalider (ETag) à chaque fois. Sans cela, un cache
+/// intermédiaire peut servir l'ancienne appli des heures après une mise à jour.
+async fn revalider_coquille(req: Request, next: Next) -> Response {
+    let api = req.uri().path().starts_with("/api/");
+    let mut rep = next.run(req).await;
+    if !api {
+        rep.headers_mut()
+            .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     }
     rep
 }

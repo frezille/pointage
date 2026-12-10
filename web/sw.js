@@ -15,7 +15,8 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.pathname.startsWith("/api/")) return;
   e.respondWith(
-    fetch(e.request).then((r) => {
+    // no-cache : revalide auprès du nœud, jamais de copie périmée du cache HTTP.
+    fetch(e.request, { cache: "no-cache" }).then((r) => {
       const copie = r.clone();
       caches.open(VERSION).then((c) => c.put(e.request, copie));
       return r;
