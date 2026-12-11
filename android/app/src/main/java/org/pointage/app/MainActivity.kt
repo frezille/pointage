@@ -33,6 +33,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Crée le ViewModel ici, hors de tout snapshot Compose : son init écrit des
+        // états, ce qui plante s'il est créé dans le bloc en lecture seule d'un snapshotFlow.
+        val etat = this.etat
         enableEdgeToEdge()
         setContent { Appli(etat) }
         lifecycleScope.launch {
