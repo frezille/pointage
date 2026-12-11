@@ -66,6 +66,12 @@ class Etat(app: Application) : AndroidViewModel(app) {
     val moi: String = appareil.clePublique()
     val membre get() = role != null
 
+    /**
+     * Une seule synchro à la fois, qu'elle vienne du bouton ou de la boucle de premier plan.
+     * Déclaré avant init : init lance déjà une synchro.
+     */
+    private val verrou = Mutex()
+
     init {
         // Adhésion interrompue : la genèse attendue est gardée dans les réglages.
         prefs.getString("entreprise_attendue", null)?.let { appareil.attendreEntreprise(it) }
@@ -148,9 +154,6 @@ class Etat(app: Application) : AndroidViewModel(app) {
         prefs.edit().remove("entreprise_attendue").apply()
         withContext(Dispatchers.Main) { boite = base; Synchro.planifier(getApplication()); activerNotifications() }
     }
-
-    /** Une seule synchro à la fois, qu'elle vienne du bouton ou de la boucle de premier plan. */
-    private val verrou = Mutex()
 
     fun synchroniser() = lancer { withContext(Dispatchers.IO) { verrou.withLock { synchro.lancer() } } }
 
