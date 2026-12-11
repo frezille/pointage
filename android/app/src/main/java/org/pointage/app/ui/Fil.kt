@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.foundation.layout.Column
@@ -20,6 +19,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -78,7 +79,7 @@ fun Fil(etat: Etat, canal: String) {
         bottomBar = { if (chantier?.clos == false) BarreSaisie(etat, canal) else Text("Chantier clôturé.", Modifier.padding(16.dp)) },
     ) { p ->
         LazyColumn(
-            Modifier.padding(p).fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainerLow),
+            Modifier.padding(p).fillMaxWidth().background(couleursFil().fond),
             state = liste,
             verticalArrangement = Arrangement.spacedBy(3.dp),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp),
@@ -111,16 +112,27 @@ private fun BarreSaisie(etat: Etat, canal: String) {
         androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
     ) { uri -> if (uri != null) etat.envoyerPhoto(canal, uri) }
     Row(
-        Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp),
+        Modifier.fillMaxWidth().background(couleursFil().saisie).navigationBarsPadding().padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         IconButton({
             choisirPhoto.launch(androidx.activity.result.PickVisualMediaRequest(
                 androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
-        }, enabled = !etat.occupe) { Icon(Pictos.photo, "Photo", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
-        OutlinedTextField(texte, { texte = it.take(2000) }, Modifier.weight(1f), placeholder = { Text("Message") },
-            shape = RoundedCornerShape(24.dp), maxLines = 4)
+        }, enabled = !etat.occupe) { Icon(Pictos.photo, "Photo", tint = couleursFil().gris) }
+        val cf = couleursFil()
+        androidx.compose.foundation.text.BasicTextField(
+            texte, { texte = it.take(2000) },
+            Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(cf.champ),
+            textStyle = androidx.compose.ui.text.TextStyle(color = cf.texte, fontSize = 16.sp),
+            cursorBrush = androidx.compose.ui.graphics.SolidColor(cf.texte), maxLines = 4,
+            decorationBox = { champ ->
+                Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                    if (texte.isEmpty()) Text("Message", color = cf.gris, fontSize = 16.sp)
+                    champ()
+                }
+            },
+        )
         if (texte.isNotBlank()) {
             Button(
                 { etat.envoyerMessage(canal, texte.trim()) { texte = "" } },
@@ -152,7 +164,7 @@ private fun Bulle(etat: Etat, e: JSONObject, avecNom: Boolean, journees: Map<Str
     val bascule = { deplie = !deplie }
     when (e.optString("type")) {
         "canal.creation", "canal.cloture", "canal.reouverture", "correction" ->
-            Systeme(apercu(etat, e), ts, deplie, bascule)
+            Systeme(apercu(etat, e, vous = true), ts, deplie, bascule)
         "pointage.journee" -> {
             val j = journees[hash]
             Rangee(moi, qui, quand(ts) + if (moi && j != null) " · appui long pour corriger" else "", deplie) {
@@ -178,10 +190,10 @@ private fun Bulle(etat: Etat, e: JSONObject, avecNom: Boolean, journees: Map<Str
 private fun Rangee(moi: Boolean, qui: String?, quand: String, deplie: Boolean, contenu: @Composable () -> Unit) {
     Column(Modifier.pleine(), horizontalAlignment = if (moi) Alignment.End else Alignment.Start) {
         if (qui != null) Text(qui, Modifier.padding(start = 10.dp, top = 6.dp, bottom = 2.dp), fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+            color = couleursFil().gris)
         contenu()
         if (deplie) Text(quand, Modifier.padding(horizontal = 8.dp, vertical = 2.dp), fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
+            color = couleursFil().gris)
     }
 }
 
@@ -201,42 +213,49 @@ private fun SeparateurJour(jour: LocalDate) {
         else -> jourLong(jour)
     }
     Box(Modifier.pleine().padding(top = 6.dp), contentAlignment = Alignment.Center) {
-        Text(texte, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(texte, fontSize = 12.sp, color = couleursFil().gris)
     }
 }
 
 /** Horloge : pas encore parti ; coche : confirmé par le nœud ou déposé dans la boîte. */
 @Composable
-private fun Statut(envoye: Boolean, modifier: Modifier = Modifier, couleur: Color = MaterialTheme.colorScheme.onSurfaceVariant) {
+private fun Statut(envoye: Boolean, modifier: Modifier = Modifier, couleur: Color = couleursFil().gris) {
     Icon(if (envoye) Pictos.coche else Pictos.horloge, if (envoye) "Envoyé" else "En attente", modifier.size(14.dp), tint = couleur)
 }
 
 /**
  * Bulle commune : neutre, sans bordure ni ombre, coin côté auteur réduit.
- * Pour mes bulles, le statut occupe le bas à droite de la dernière ligne (marge de 30 dp réservée).
+ * Pour mes bulles, le statut occupe le bas à droite de la dernière ligne (marge de 30 dp réservée), sauf photo (statut=false).
  */
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun Coque(
     moi: Boolean, envoye: Boolean, bascule: () -> Unit, actions: (() -> Unit)? = null,
-    debut: Dp = 11.dp, haut: Dp = 7.dp, bas: Dp = 5.dp, fin: Dp = 11.dp,
+    debut: Dp = 11.dp, haut: Dp = 7.dp, bas: Dp = 5.dp, fin: Dp = 11.dp, statut: Boolean = true,
     contenu: @Composable () -> Unit,
 ) {
-    val cs = MaterialTheme.colorScheme
+    val cf = couleursFil()
     val forme = RoundedCornerShape(
         topStart = if (moi) 14.dp else 4.dp, topEnd = if (moi) 4.dp else 14.dp, bottomStart = 14.dp, bottomEnd = 14.dp,
     )
-    // Mes bulles : gris soutenu légèrement teinté de la couleur principale, dans les deux thèmes.
-    val fond = if (moi) lerp(cs.surfaceContainerHigh, cs.primary, 0.14f) else cs.surfaceContainer
+    val fond = if (moi) cf.mesBulles else cf.autresBulles
     Box(
         Modifier.widthIn(max = 300.dp).clip(forme).background(fond)
             .combinedClickable(onClick = bascule, onLongClick = actions),
     ) {
         Box(Modifier.padding(
             start = debut, top = haut, bottom = bas,
-            end = if (moi) maxOf(fin, 30.dp) else fin,
+            end = if (moi && statut) maxOf(fin, 30.dp) else fin,
         )) { contenu() }
-        if (moi) Statut(envoye, Modifier.align(Alignment.BottomEnd).padding(end = 9.dp, bottom = 7.dp))
+        if (moi && statut) Statut(envoye, Modifier.align(Alignment.BottomEnd).padding(end = 9.dp, bottom = 7.dp))
+    }
+}
+
+/** Statut en blanc sur un petit fond sombre semi-transparent, superposé à l'image. */
+@Composable
+private fun StatutPhoto(envoye: Boolean, modifier: Modifier) {
+    Box(modifier.clip(RoundedCornerShape(8.dp)).background(Color.Black.copy(alpha = 0.45f)).padding(horizontal = 4.dp, vertical = 2.dp)) {
+        Statut(envoye, couleur = Color.White)
     }
 }
 
@@ -247,16 +266,25 @@ private fun BullePhoto(etat: Etat, moi: Boolean, envoye: Boolean, fichier: Strin
     // Relue quand la synchro a fini (etat.occupe repasse à faux) : la photo téléchargée apparaît.
     val vignette = remember(fichier, etat.occupe) { lirePhoto(contexte, fichier, 400) }
     var plein by remember { mutableStateOf(false) }
-    Coque(moi, envoye, bascule, debut = 3.dp, haut = 3.dp, bas = 3.dp, fin = 3.dp) {
+    Coque(moi, envoye, bascule, debut = 3.dp, haut = 3.dp, bas = 3.dp, fin = 3.dp, statut = false) {
         Column {
-            if (vignette != null) {
-                androidx.compose.foundation.Image(
-                    vignette.asImageBitmap(), "Photo",
-                    Modifier.clip(RoundedCornerShape(11.dp)).clickable { plein = true },
-                )
-            } else Text("Photo en attente", Modifier.padding(12.dp), fontSize = 15.sp)
-            if (legende.isNotBlank()) Text(legende, Modifier.padding(start = 8.dp, top = 4.dp, end = 8.dp, bottom = 2.dp), fontSize = 15.sp)
-            else if (moi) Spacer(Modifier.height(18.dp))
+            Box {
+                if (vignette != null) {
+                    // La bulle épouse l'image : largeur d'affichage plafonnée à 240 dp, ratio conservé.
+                    val largeur = minOf(240.dp, with(androidx.compose.ui.platform.LocalDensity.current) { vignette.width.toDp() })
+                    androidx.compose.foundation.Image(
+                        vignette.asImageBitmap(), "Photo",
+                        Modifier.width(largeur).aspectRatio(vignette.width.toFloat() / vignette.height)
+                            .clip(RoundedCornerShape(11.dp)).clickable { plein = true },
+                    )
+                } else Text("Photo en attente", Modifier.padding(12.dp), fontSize = 15.sp, color = couleursFil().texte)
+                if (moi && legende.isBlank()) StatutPhoto(envoye, Modifier.align(Alignment.BottomEnd).padding(5.dp))
+            }
+            if (legende.isNotBlank()) Row(Modifier.padding(start = 8.dp, top = 4.dp, end = 6.dp, bottom = 2.dp),
+                verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(legende, Modifier.weight(1f, fill = false), fontSize = 15.sp, color = couleursFil().texte)
+                if (moi) Statut(envoye)
+            }
         }
     }
     if (plein) {
@@ -274,8 +302,8 @@ private fun BullePhoto(etat: Etat, moi: Boolean, envoye: Boolean, fichier: Strin
 private fun Systeme(texte: String, ts: Long, deplie: Boolean, bascule: () -> Unit) {
     Column(Modifier.pleine().clickable(onClick = bascule), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(texte, Modifier.padding(vertical = 6.dp), fontSize = 13.sp, textAlign = TextAlign.Center,
-            color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (deplie) Text(quand(ts), fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            color = couleursFil().gris)
+        if (deplie) Text(quand(ts), fontSize = 12.sp, color = couleursFil().gris)
     }
 }
 
@@ -283,9 +311,9 @@ private fun Systeme(texte: String, ts: Long, deplie: Boolean, bascule: () -> Uni
 private fun Message(moi: Boolean, envoye: Boolean, texte: String, inconnu: Boolean, bascule: () -> Unit) {
     Coque(moi, envoye, bascule) {
         Column {
-            Text(texte, fontSize = 16.sp)
+            Text(texte, fontSize = 16.sp, color = couleursFil().texte)
             if (inconnu) Text("Contenu pas encore pris en charge. Mettre à jour l'appli.", fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                color = couleursFil().gris)
         }
     }
 }
@@ -295,7 +323,7 @@ private fun Message(moi: Boolean, envoye: Boolean, texte: String, inconnu: Boole
 private fun LigneHeures(heures: String, barre: Boolean) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
         Box(Modifier.size(7.dp).clip(CircleShape).background(Orange))
-        Text(heures, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+        Text(heures, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = couleursFil().texte,
             style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
             textDecoration = if (barre) TextDecoration.LineThrough else null)
     }
@@ -304,7 +332,7 @@ private fun LigneHeures(heures: String, barre: Boolean) {
 /** Pointage : une bulle comme les autres. Toucher : détail et heure ; appui long : actions. */
 @Composable
 private fun BullePointage(j: Journee, moi: Boolean, envoye: Boolean, deplie: Boolean, bascule: () -> Unit, actions: () -> Unit) {
-    val gris = MaterialTheme.colorScheme.onSurfaceVariant
+    val gris = couleursFil().gris
     Coque(moi, envoye, bascule, actions) {
         Column {
             LigneHeures("${heureEspacee(j.depart)} – ${heureEspacee(j.retour)}", barre = false)
@@ -327,7 +355,7 @@ private fun BullePointageAnnule(moi: Boolean, envoye: Boolean, corps: JSONObject
     Coque(moi, envoye, bascule) {
         Column {
             LigneHeures("${heureEspacee(dep)} – ${heureEspacee(ret)}", barre = true)
-            Text("annulé", fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("annulé", fontSize = 13.sp, color = couleursFil().gris)
         }
     }
 }

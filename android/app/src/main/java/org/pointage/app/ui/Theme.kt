@@ -16,6 +16,28 @@ val Cobalt = Color(0xFF1A47C9)
 val Orange = Color(0xFFFF6A13)
 val FondOrange = Color(0xFFFFF1E8)
 
+/** Palette exacte de la maquette validée, forcée (pas de couleurs dynamiques). */
+class CouleursFil(
+    val fond: Color, val mesBulles: Color, val autresBulles: Color, val texte: Color, val gris: Color,
+    val saisie: Color, val champ: Color,
+) {
+    companion object {
+        val Sombre = CouleursFil(
+            Color(0xFF151A22), Color(0xFF26324A), Color(0xFF20252E), Color(0xFFE8EBF1), Color(0xFF9AA3B2),
+            Color(0xFF11151C), Color(0xFF1E2430),
+        )
+        val Claire = CouleursFil(
+            Color(0xFFF4F5F7), Color(0xFFDFE6F7), Color(0xFFFFFFFF), Color(0xFF141821), Color(0xFF5D6675),
+            Color(0xFFFFFFFF), Color(0xFFECEEF2),
+        )
+    }
+}
+
+val SousTitreBarre = Color(0xFFC9D4F5)
+
+@Composable
+fun couleursFil(): CouleursFil = if (isSystemInDarkTheme()) CouleursFil.Sombre else CouleursFil.Claire
+
 @Composable
 fun Theme(contenu: @Composable () -> Unit) {
     val couleurs = if (isSystemInDarkTheme()) {

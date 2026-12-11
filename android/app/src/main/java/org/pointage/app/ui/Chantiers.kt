@@ -49,7 +49,7 @@ fun BarreHaute(titre: String, sousTitre: String?, retour: (() -> Unit)?, etat: E
         title = {
             Column {
                 Text(titre, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                sousTitre?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1) }
+                sousTitre?.let { Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 1, color = SousTitreBarre) }
             }
         },
         navigationIcon = { retour?.let { IconButton(it) { Icon(Pictos.retour, "Retour") } } },
@@ -122,8 +122,9 @@ private fun LigneChantier(etat: Etat, c: Chantier) {
 }
 
 /** Une ligne de résumé d'un événement, pour la liste des chantiers. */
-fun apercu(etat: Etat, e: JSONObject): String {
-    val qui = etat.nom(e.optString("auteur"))
+fun apercu(etat: Etat, e: JSONObject, vous: Boolean = false): String {
+    val auteur = e.optString("auteur")
+    val qui = if (vous && auteur == etat.moi) "vous" else etat.nom(auteur)
     val c = e.optJSONObject("corps") ?: JSONObject()
     return when (e.optString("type")) {
         "canal.creation" -> "Chantier créé par $qui"
