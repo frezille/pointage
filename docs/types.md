@@ -23,6 +23,7 @@ Référence des types du journal (format v2). Les règles d'admission font foi d
 | `pointage` | terrain | `evenement` (7 boutons), `canal`, `lieu` au départ |
 | `oubli` | terrain | `evenement`, `heure_reelle`, `motif`, `canal`, `lieu` |
 | `pointage.journee` | terrain | voir ci-dessous |
+| `message.texte` | terrain | `canal` (chantier non clôturé), `texte` (1 à 2000 caractères), `apercu` |
 | `correction` | terrain (le sien) ou responsable | `ref`, `motif`, puis `heure_reelle` ou `annule` (pointage), `remplace` ou `annule` (journée) |
 
 « Terrain » : responsable ou technicien. Le nœud n'écrit que sa propre adhésion.

@@ -66,7 +66,7 @@ const LIEUX_JOURNEE: [&str; 3] = ["atelier", "domicile", "autre"];
 /// sur les seules règles communes (étage 1), s'il vient d'un membre de terrain.
 /// Les types qui donnent des droits (entreprise, invitation, membre) sont ici :
 /// ils ne peuvent jamais passer pour un type inconnu.
-const TYPES_CONNUS: [&str; 10] = [
+const TYPES_CONNUS: [&str; 11] = [
     "entreprise",
     "invitation",
     "membre",
@@ -77,6 +77,7 @@ const TYPES_CONNUS: [&str; 10] = [
     "correction",
     "oubli",
     "pointage.journee",
+    "message.texte",
 ];
 
 /// Ce que l'étage 1 sait de l'auteur, passé à l'étage 2.
@@ -117,6 +118,13 @@ fn texte_valide(v: &Value, max: usize) -> Option<&str> {
     v.as_str()
         .map(str::trim)
         .filter(|t| !t.is_empty() && t.len() <= max)
+}
+
+/// Comme texte_valide, mais la limite compte des caractères, pas des octets.
+fn texte_valide_car(v: &Value, max: usize) -> Option<&str> {
+    v.as_str()
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && t.chars().count() <= max)
 }
 
 impl Journal {
@@ -522,9 +530,41 @@ impl Journal {
             "pointage.journee" if ctx.terrain => {
                 self.valider_journee(ctx.auteur, corps, None)?;
             }
+            "message.texte" if ctx.terrain => {
+                if !self.canal_existe(&corps["canal"])? {
+                    return Err("message : canal inconnu".into());
+                }
+                if self.canal_clos(corps["canal"].as_str().unwrap_or(""))? {
+                    return Err("message : chantier clôturé".into());
+                }
+                texte_valide_car(&corps["texte"], 2000)
+                    .ok_or("message : texte requis, 2000 caractères au plus")?;
+            }
             _ => return Err(format!("type « {type_} » refusé pour cet auteur")),
         }
         Ok(None)
+    }
+
+    /// Un chantier est clos si sa dernière clôture/réouverture est une clôture.
+    fn canal_clos(&self, canal: &str) -> Result<bool, String> {
+        let mut req = self
+            .db
+            .prepare(
+                "SELECT type, charge FROM evenements
+                 WHERE type IN ('canal.cloture','canal.reouverture') ORDER BY rang DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let lignes = req
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?;
+        for l in lignes {
+            let (type_, charge) = l.map_err(|e| e.to_string())?;
+            let c: Value = serde_json::from_str(&charge).unwrap_or(Value::Null);
+            if c["corps"]["canal"] == canal {
+                return Ok(type_ == "canal.cloture");
+            }
+        }
+        Ok(false)
     }
 
     fn canal_existe(&self, canal: &Value) -> Result<bool, String> {
@@ -1048,6 +1088,88 @@ pub(crate) mod tests {
             j.ajouter(&e.0, &e.1).is_err(),
             "un technicien ne renomme pas"
         );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn message_texte_admission() {
+        let (mut j, d, kt, ct, prec, canal) = chantier_ouvert();
+        let m = |seq: i64, prec: &str, corps: Value| {
+            ev(&kt, &ct, seq, Some(prec), "message.texte", corps)
+        };
+        let a = m(
+            1,
+            &prec,
+            json!({"canal":canal,"texte":"Bonjour","apercu":"Bonjour"}),
+        );
+        j.ajouter(&a.0, &a.1).unwrap();
+        let b = m(2, &h(&a), json!({"canal":canal,"texte":"  "}));
+        assert!(j.ajouter(&b.0, &b.1).is_err(), "texte vide");
+        let b = m(2, &h(&a), json!({"canal":canal,"texte":"x".repeat(2001)}));
+        assert!(j.ajouter(&b.0, &b.1).is_err(), "texte trop long");
+        let b = m(2, &h(&a), json!({"texte":"sans canal"}));
+        assert!(j.ajouter(&b.0, &b.1).is_err(), "canal requis");
+        assert!(
+            j.emettre("message.texte", json!({"canal":canal,"texte":"Salut"}))
+                .is_err(),
+            "le nœud n'écrit pas"
+        );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn message_texte_refuse_sur_chantier_clos() {
+        let (mut j, d, k, cle, dernier) = entreprise_adoptee();
+        let i = invitation(&k, &cle, 2, &dernier, "TECH-0001", "technicien");
+        j.ajouter(&i.0, &i.1).unwrap();
+        let c = ev(
+            &k,
+            &cle,
+            3,
+            Some(&h(&i)),
+            "canal.creation",
+            json!({"client":"C"}),
+        );
+        j.ajouter(&c.0, &c.1).unwrap();
+        let (kt, ct) = appareil();
+        let m = ev(
+            &kt,
+            &ct,
+            0,
+            None,
+            "membre",
+            json!({"code":"TECH-0001","nom":"Bob"}),
+        );
+        j.ajouter(&m.0, &m.1).unwrap();
+        let canal = h(&c);
+        let x = ev(
+            &k,
+            &cle,
+            4,
+            Some(&h(&c)),
+            "canal.cloture",
+            json!({"canal":canal}),
+        );
+        j.ajouter(&x.0, &x.1).unwrap();
+        let t = ev(
+            &kt,
+            &ct,
+            1,
+            Some(&h(&m)),
+            "message.texte",
+            json!({"canal":canal,"texte":"Salut"}),
+        );
+        assert!(j.ajouter(&t.0, &t.1).unwrap_err().contains("clôturé"));
+        let r = ev(
+            &k,
+            &cle,
+            5,
+            Some(&h(&x)),
+            "canal.reouverture",
+            json!({"canal":canal}),
+        );
+        j.ajouter(&r.0, &r.1).unwrap();
+        j.ajouter(&t.0, &t.1).unwrap();
         std::fs::remove_dir_all(d).unwrap();
     }
 
