@@ -21,4 +21,5 @@
 - Photos (branche feat/appli-android) : `message.photo` (tests Rust : accepté, hash invalide ou en majuscules, trop gros, vide, légende trop longue, chantier clos, nœud refusé), validation du hash des fichiers (tests nœud), APK debug compilé. NON VÉRIFIÉ : routes `PUT/GET /api/fichiers/{hash}` appelées pour de vrai (pas de test HTTP), sélecteur de photo, réduction, vignette et plein écran sur un téléphone, envoi puis téléchargement entre deux appareils. Limites : pas de nettoyage des fichiers orphelins, pas de légende saisie dans l'appli, la PWA affiche l'aperçu « Photo » seulement.
 - Appli Android, mode autonome (création sur le téléphone, nœud relié plus tard), QR, synchro WorkManager : test Rust (création, pointage, adoption par un nœud), check.sh vert, APK debug compilé. NON VÉRIFIÉ : exécution sur un téléphone, scan caméra, adoption réelle du nœud depuis l'appli.
 - Appli Android jugée fonctionnelle par l'utilisateur sur son téléphone (2026-12-11), usage quotidien à partir de cette date.
-- Prochaine action : ADR 0006 (synchro sans nœud, boîte aux lettres chiffrée), puis une semaine de pointage en usage réel.
+- ADR 0006 proposé (2026-12-11) : synchro sans nœud par une boîte aux lettres chiffrée. Rien d'implémenté.
+- Prochaine action : valider l'ADR 0006, puis une semaine de pointage en usage réel.

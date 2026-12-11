@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### Décisions
+- ADR 0006 (proposé) : synchronisation sans nœud par une boîte aux lettres qui ne stocke que des événements chiffrés par une clé de l'entreprise.
+
 ### Ajouté (ADR 0005)
 - Appli Android : mode autonome (création de l'entreprise sur le téléphone, `Appareil.creer_entreprise`), section Nœud dans Équipe (invitation rôle nœud, adresse, synchro), scan et affichage de QR (zxing-android-embedded 4.3.0, sans Google Play), synchro périodique en arrière-plan (WorkManager 2.12.0). `busy_timeout` SQLite de 5 s dans le cœur.
 - Appli Android (`android/`, debug) : rejoindre par lien ou code, liste des chantiers (création par le responsable), fil du chantier, saisie et correction d'une journée, semaine. Messages et photos plus tard.
