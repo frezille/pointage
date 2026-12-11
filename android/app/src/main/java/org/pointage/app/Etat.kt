@@ -2,6 +2,7 @@ package org.pointage.app
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -52,6 +53,13 @@ class Etat(app: Application) : AndroidViewModel(app) {
         private set
     var vue by mutableStateOf<Vue>(Vue.Chantiers)
 
+    /** Réveils : null tant qu'on ne sait pas, false s'il n'y a aucun distributeur UnifiedPush. */
+    var notifications by mutableStateOf<Boolean?>(null)
+        private set
+
+    /** Vrai quand l'écran doit demander la permission d'afficher des notifications (Android 13+). */
+    var demandeNotifications by mutableStateOf(false)
+
     val moi: String = appareil.clePublique()
     val membre get() = role != null
 
@@ -62,6 +70,18 @@ class Etat(app: Application) : AndroidViewModel(app) {
         if (noeud != null || boite != null) {
             Synchro.planifier(app)
             synchroniser()
+        }
+        if (boite != null) activerNotifications()
+    }
+
+    /** Enregistre l'appareil auprès du distributeur et, une seule fois, demande la permission d'afficher. */
+    private fun activerNotifications() {
+        Reveil.activer(getApplication()) { disponible ->
+            viewModelScope.launch(Dispatchers.Main) { notifications = disponible }
+        }
+        if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("notifications_demandees", false)) {
+            prefs.edit().putBoolean("notifications_demandees", true).apply()
+            demandeNotifications = true
         }
     }
 
@@ -125,7 +145,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
         appareil.adherer(inv.code, prenom)
         synchro.viaBoite()
         prefs.edit().remove("entreprise_attendue").apply()
-        withContext(Dispatchers.Main) { boite = base; Synchro.planifier(getApplication()) }
+        withContext(Dispatchers.Main) { boite = base; Synchro.planifier(getApplication()); activerNotifications() }
     }
 
     /** Une seule synchro à la fois, qu'elle vienne du bouton ou de la boucle de premier plan. */
@@ -173,6 +193,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
         if (boite != null) {
             Synchro.planifier(getApplication())
             synchroniser()
+            activerNotifications()
         }
     }
 

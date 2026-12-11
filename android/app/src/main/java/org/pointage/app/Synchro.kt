@@ -173,10 +173,8 @@ class Synchro(
  * les écritures avec l'écran (busy_timeout dans le cœur).
  */
 class SynchroTravail(contexte: Context, params: WorkerParameters) : CoroutineWorker(contexte, params) {
-    override suspend fun doWork(): Result = runCatching {
-        val prefs = applicationContext.getSharedPreferences("pointage", Context.MODE_PRIVATE)
-        Synchro(Appareil.ouvrir(applicationContext.filesDir.path), prefs, dossierFichiers(applicationContext)).lancer()
-    }.fold({ Result.success() }, { Result.retry() })
+    override suspend fun doWork(): Result = runCatching { synchroniserEtNotifier(applicationContext) }
+        .fold({ Result.success() }, { Result.retry() })
 }
 
 /** Dossier des photos de l'appareil : filesDir/fichiers/<sha256>. */

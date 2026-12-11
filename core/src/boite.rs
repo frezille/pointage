@@ -165,6 +165,10 @@ pub enum ErreurBoite {
     EnveloppeInvalide,
     /// Le plafond de stockage du serveur est atteint.
     Pleine,
+    /// Abonnement aux réveils mal formé ou vers une destination refusée.
+    AbonnementInvalide,
+    /// Trop d'abonnements actifs pour cette boîte.
+    TropDAbonnements,
     Interne,
 }
 
@@ -176,6 +180,8 @@ impl ErreurBoite {
             Self::JetonRefuse => "jeton refusé",
             Self::EnveloppeInvalide => "enveloppe invalide",
             Self::Pleine => "boîte aux lettres pleine",
+            Self::AbonnementInvalide => "abonnement invalide",
+            Self::TropDAbonnements => "trop d'abonnements",
             Self::Interne => "erreur interne",
         }
     }
@@ -186,6 +192,19 @@ impl From<rusqlite::Error> for ErreurBoite {
         Self::Interne
     }
 }
+
+/// Un abonnement aux réveils (UnifiedPush) : où poster, et les clés publiques
+/// du téléphone pour chiffrer le message (RFC 8291), en base64url.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Abonnement {
+    pub rang: i64,
+    pub endpoint: String,
+    pub p256dh: String,
+    pub auth: String,
+}
+
+/// Nombre maximal d'abonnements actifs par boîte.
+pub const ABONNEMENTS_MAX: usize = 50;
 
 /// Stockage des boîtes : SQLite en ajout seul. Le serveur ne garde que le
 /// SHA-256 du jeton de chaque boîte, et des octets qu'il ne peut pas lire.
@@ -229,6 +248,22 @@ impl Boite {
              CREATE TRIGGER IF NOT EXISTS enveloppes_pas_de_modif BEFORE UPDATE ON enveloppes
                BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
              CREATE TRIGGER IF NOT EXISTS enveloppes_pas_de_suppr BEFORE DELETE ON enveloppes
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
+             CREATE TABLE IF NOT EXISTS abonnements (
+               rang INTEGER PRIMARY KEY AUTOINCREMENT, boite TEXT NOT NULL,
+               endpoint TEXT NOT NULL, p256dh TEXT NOT NULL, auth TEXT NOT NULL,
+               cree_le INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS abonnements_retires (
+               rang INTEGER PRIMARY KEY AUTOINCREMENT, abonnement INTEGER NOT NULL,
+               retire_le INTEGER NOT NULL);
+             CREATE INDEX IF NOT EXISTS abonnements_boite ON abonnements (boite, endpoint);
+             CREATE TRIGGER IF NOT EXISTS abonnements_pas_de_modif BEFORE UPDATE ON abonnements
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
+             CREATE TRIGGER IF NOT EXISTS abonnements_pas_de_suppr BEFORE DELETE ON abonnements
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
+             CREATE TRIGGER IF NOT EXISTS retires_pas_de_modif BEFORE UPDATE ON abonnements_retires
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
+             CREATE TRIGGER IF NOT EXISTS retires_pas_de_suppr BEFORE DELETE ON abonnements_retires
                BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;",
         )
         .map_err(|e| e.to_string())?;
@@ -363,6 +398,71 @@ impl Boite {
                 |r| r.get(0),
             )
             .optional()?)
+    }
+
+    /// Abonnements actifs : le plus récent de chaque endpoint, s'il n'a pas été retiré.
+    fn actifs(db: &Connection, id: &str) -> Result<Vec<Abonnement>, ErreurBoite> {
+        let mut st = db.prepare(
+            "SELECT a.rang, a.endpoint, a.p256dh, a.auth FROM abonnements a
+             WHERE a.boite=?1
+               AND a.rang = (SELECT MAX(rang) FROM abonnements WHERE boite=a.boite AND endpoint=a.endpoint)
+               AND NOT EXISTS (SELECT 1 FROM abonnements_retires r WHERE r.abonnement=a.rang)
+             ORDER BY a.rang",
+        )?;
+        let lignes = st.query_map([id], |r| {
+            Ok(Abonnement {
+                rang: r.get(0)?,
+                endpoint: r.get(1)?,
+                p256dh: r.get(2)?,
+                auth: r.get(3)?,
+            })
+        })?;
+        Ok(lignes.collect::<Result<_, _>>()?)
+    }
+
+    /// Enregistre un abonnement (la validation de la destination est faite par
+    /// l'appelant). Même endpoint = nouvelle ligne : la plus récente fait foi.
+    /// Rien n'est écrit si l'abonnement actif est déjà identique.
+    pub fn abonner(&self, id: &str, jeton: &str, a: &Abonnement) -> Result<(), ErreurBoite> {
+        let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        db.execute_batch("BEGIN IMMEDIATE")?;
+        let r = (|| {
+            Self::controler(&db, id, jeton, true)?;
+            let actifs = Self::actifs(&db, id)?;
+            let identique = |x: &Abonnement| {
+                x.endpoint == a.endpoint && x.p256dh == a.p256dh && x.auth == a.auth
+            };
+            if actifs.iter().any(identique) {
+                return Ok(());
+            }
+            let autres = actifs.iter().filter(|x| x.endpoint != a.endpoint).count();
+            if autres >= ABONNEMENTS_MAX {
+                return Err(ErreurBoite::TropDAbonnements);
+            }
+            db.execute(
+                "INSERT INTO abonnements (boite, endpoint, p256dh, auth, cree_le) VALUES (?1, ?2, ?3, ?4, ?5)",
+                params![id, a.endpoint, a.p256dh, a.auth, crate::journal::now_ms()],
+            )?;
+            Ok(())
+        })();
+        db.execute_batch(if r.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
+        r
+    }
+
+    /// Abonnements actifs d'une boîte (usage interne : réveils après dépôt).
+    pub fn abonnements_actifs(&self, id: &str) -> Result<Vec<Abonnement>, ErreurBoite> {
+        let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        Self::actifs(&db, id)
+    }
+
+    /// Marque un abonnement retiré (le push a répondu 404 ou 410) : ligne d'ajout.
+    pub fn retirer_abonnement(&self, rang: i64) -> Result<(), ErreurBoite> {
+        let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        db.execute(
+            "INSERT INTO abonnements_retires (abonnement, retire_le) VALUES (?1, ?2)",
+            params![rang, crate::journal::now_ms()],
+        )?;
+        Ok(())
     }
 
     /// Enveloppes de la boîte au-delà du rang `depuis`, avec leur rang.
@@ -582,6 +682,74 @@ mod tests {
         let db = b.db.lock().unwrap();
         assert!(db.execute("DELETE FROM enveloppes", []).is_err());
         assert!(db.execute("UPDATE boites SET jeton_hash='x'", []).is_err());
+        drop(db);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    fn ouverte() -> (Boite, std::path::PathBuf) {
+        let d = std::env::temp_dir().join(format!(
+            "pointage-boite-abo-{}-{}",
+            std::process::id(),
+            crate::journal::now_ms()
+        ));
+        std::fs::create_dir_all(&d).unwrap();
+        (Boite::ouvrir(&d.join("boite.sqlite")).unwrap(), d)
+    }
+
+    fn abo(endpoint: &str, auth: &str) -> Abonnement {
+        Abonnement {
+            rang: 0,
+            endpoint: endpoint.into(),
+            p256dh: "p".into(),
+            auth: auth.into(),
+        }
+    }
+
+    #[test]
+    fn abonnements_remplacement_retrait_et_limite() {
+        let (b, d) = ouverte();
+        let (id, jt) = (id_boite(&cle(1)), jeton_boite(&cle(1)));
+        b.abonner(&id, &jt, &abo("https://a/1", "x")).unwrap();
+        b.abonner(&id, &jt, &abo("https://a/1", "x")).unwrap();
+        assert_eq!(
+            b.abonnements_actifs(&id).unwrap().len(),
+            1,
+            "identique : rien d'ajouté"
+        );
+        b.abonner(&id, &jt, &abo("https://a/1", "y")).unwrap();
+        let actifs = b.abonnements_actifs(&id).unwrap();
+        assert_eq!(
+            (actifs.len(), actifs[0].auth.as_str()),
+            (1, "y"),
+            "la plus récente fait foi"
+        );
+        assert_eq!(
+            b.abonner(&id, &jeton_boite(&cle(2)), &abo("https://a/2", "x")),
+            Err(ErreurBoite::JetonRefuse)
+        );
+        b.retirer_abonnement(actifs[0].rang).unwrap();
+        assert!(b.abonnements_actifs(&id).unwrap().is_empty());
+        b.abonner(&id, &jt, &abo("https://a/1", "y")).unwrap();
+        assert_eq!(
+            b.abonnements_actifs(&id).unwrap().len(),
+            1,
+            "réabonnement après retrait"
+        );
+        for i in 0..ABONNEMENTS_MAX - 1 {
+            b.abonner(&id, &jt, &abo(&format!("https://b/{i}"), "x"))
+                .unwrap();
+        }
+        assert_eq!(
+            b.abonner(&id, &jt, &abo("https://c/", "x")),
+            Err(ErreurBoite::TropDAbonnements)
+        );
+        b.abonner(&id, &jt, &abo("https://b/0", "z")).unwrap();
+        let db = b.db.lock().unwrap();
+        assert!(db.execute("DELETE FROM abonnements", []).is_err());
+        assert!(
+            db.execute("UPDATE abonnements_retires SET retire_le=0", [])
+                .is_err()
+        );
         drop(db);
         std::fs::remove_dir_all(d).unwrap();
     }

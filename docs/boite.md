@@ -23,6 +23,16 @@ Référence de l'ADR 0006. La boîte relaie des enveloppes qu'elle ne peut pas l
 - `id` : 64 caractères hexadécimaux minuscules.
 - Stockage : `<donnees>/boite.sqlite` (tables `enveloppes` et `fichiers`, comptées ensemble dans le plafond POINTAGE_BOITE_MAX_MO, refus 507), en ajout seul (triggers contre UPDATE et DELETE). Ni journal, ni `noeud.cle`.
 
+## Réveils (UnifiedPush)
+
+Après chaque dépôt d'enveloppe réussi, la boîte réveille les téléphones abonnés pour qu'ils synchronisent. Le message ne porte aucun contenu utile (le texte « 1 »), chiffré comme l'exige UnifiedPush (RFC 8291, `aes128gcm`) et signé VAPID (RFC 8292) ; le téléphone lance sa synchro puis affiche lui-même une notification locale.
+
+- Clé VAPID : créée au premier démarrage de `serve --boite`, rangée dans `<donnees>/vapid.cle` (droits 0600, secret, jamais versionné). `GET /boite/vapid` (publique) rend `{"cle":"<base64url>"}`, la clé publique (65 octets non compressés) que le téléphone donne à son distributeur. Contact VAPID (`sub`) : POINTAGE_VAPID_SUB, `mailto:admin@exemple.fr` par défaut.
+- `POST /boite/{id}/abonnements` (en-tête `x-pointage-jeton`) : corps JSON `{"endpoint","p256dh","auth"}` (clés en base64url, fournies par le connecteur). 400 si la destination est refusée ou les clés invalides, 401 si le jeton est refusé, 429 au-delà de 50 abonnements actifs par boîte.
+- Destination acceptée : `https://` seulement, 512 caractères au plus, sans identifiants (`@`), hôte ni adresse privée, loopback, lien local, CGNAT ou multicast (v4 et v6, y compris v4 mappée), ni nom local (`localhost`, `.local`, `.internal`, nom sans point), ni IPv4 écrite en décimal ou hexadécimal. Anti-SSRF : le nœud n'envoie jamais ailleurs. Limite connue : un nom de domaine public dont le DNS pointe vers une adresse privée n'est pas détecté. L'envoi ne suit aucune redirection.
+- Stockage : tables `abonnements` et `abonnements_retires`, en ajout seul. Un abonnement actif = la ligne la plus récente d'un endpoint, tant qu'aucune ligne de retrait ne la cite. Réabonner le même endpoint ajoute une ligne (les nouvelles clés font foi) ; un abonnement identique n'ajoute rien.
+- Envoi : tâche de fond (`spawn_blocking`, ureq), au plus un réveil par boîte toutes les 5 s (un dépôt pendant l'attente est couvert par le réveil prévu), TTL 86400, `Urgency: high`, délai de 10 s. Une réponse 404 ou 410 retire l'abonnement. Le journal ne montre que l'hôte du endpoint, jamais l'adresse complète.
+
 ## Fichiers (photos)
 
 - Nom dans la boîte = hex(SHA-256("pointage-fichier-v1" || clé || hash_clair)) : sans la clé, le serveur ne relie pas le fichier à son empreinte en clair.

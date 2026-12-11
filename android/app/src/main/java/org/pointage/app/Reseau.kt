@@ -107,6 +107,15 @@ class Boite(adresse: String, private val id: String, private val jeton: String) 
         }
     }
 
+    /** Clé publique VAPID de la boîte (base64url), route publique. */
+    fun cleVapid(): String = org.json.JSONObject(r.get("/boite/vapid")).getString("cle")
+
+    /** Abonne ce téléphone aux réveils : destination du distributeur et clés publiques de chiffrement. */
+    fun abonner(endpoint: String, p256dh: String, auth: String) {
+        val corps = org.json.JSONObject().put("endpoint", endpoint).put("p256dh", p256dh).put("auth", auth)
+        r.postOctets("/boite/$id/abonnements", corps.toString().toByteArray(), entetes)
+    }
+
     fun deposerFichier(nom: String, enveloppe: ByteArray) {
         r.put("/boite/$id/fichiers/$nom", enveloppe, entetes)
     }

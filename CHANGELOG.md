@@ -7,6 +7,10 @@
 - Boîte : plafond de stockage de 1 Gio, réglable par POINTAGE_BOITE_MAX_MO, avec un refus 507 au-delà.
 - ADR 0006 (accepté) : synchronisation sans nœud par une boîte aux lettres qui ne stocke que des événements chiffrés par une clé de l'entreprise.
 
+### Ajouté (réveils UnifiedPush)
+- Boîte : réveil des téléphones à chaque dépôt par UnifiedPush (ntfy), message vide chiffré (RFC 8291) et signé VAPID : `GET /boite/vapid`, `POST /boite/{id}/abonnements` (https seul, anti-SSRF, 50 abonnements par boîte), clé `vapid.cle`, POINTAGE_VAPID_SUB, regroupement à un réveil par 5 s, retrait des abonnements sur 404/410. Appli Android : enregistrement auprès du distributeur, abonnement à la boîte, synchro au réveil puis notification locale (jamais pour mes propres événements), permission POST_NOTIFICATIONS ; le WorkManager de 15 min reste en filet.
+- Dépendances accordées : `org.unifiedpush.android:connector` 3.3.6 (Android), `web-push-native` 0.6.0 et `ureq` 3.6.0 avec rustls (nœud ; transitives notables : jwt-simple, p256, ece-native, aws-lc-rs, rustls). Pas d'OpenSSL.
+
 ### Ajouté (ADR 0006)
 - Boîte : les photos (`message.photo`) passent par la boîte, chiffrées avec la clé d'entreprise (`PUT/GET /boite/{id}/fichiers/{nom}`, nom = SHA-256 dérivé de la clé, plafond et refus 507 communs avec les enveloppes), synchro Android et Worker.
 - Boîte aux lettres chiffrée : enveloppes XChaCha20-Poly1305 (crate `chacha20poly1305` 0.11), clé d'entreprise créée sur l'appareil et transmise dans le lien d'invitation (fragment `k`), `serve --boite` du nœud (`POST/GET /boite/{id}`, stockage `boite.sqlite` en ajout seul), synchro Android par boîte (dépôt, lecture, rejoindre sans nœud), pont UniFFI. Format et routes : docs/boite.md.

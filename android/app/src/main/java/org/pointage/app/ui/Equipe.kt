@@ -56,6 +56,9 @@ fun Equipe(etat: Etat) {
                 SectionNoeud(etat)
                 SectionBoite(etat)
             }
+            if (etat.boite != null && etat.notifications == false) {
+                Text("Notifications : installe ntfy", style = MaterialTheme.typography.bodySmall)
+            }
             val attente = etat.appareil.enAttente().toInt()
             if (attente > 0) Text("$attente en attente", style = MaterialTheme.typography.bodySmall)
             LazyColumn {

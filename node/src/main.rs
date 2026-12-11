@@ -21,6 +21,7 @@ use tokio::sync::Mutex;
 use tower_http::services::ServeDir;
 
 mod boite;
+mod reveil;
 
 type Etat = Arc<Mutex<Journal>>;
 
@@ -167,7 +168,15 @@ async fn servir_boite(donnees: &std::path::Path, adresse: Option<String>) {
     let b = pointage_core::boite::Boite::ouvrir(&donnees.join("boite.sqlite"))
         .expect("ouverture de la boîte")
         .avec_plafond(plafond);
-    let app = boite::routes(b).layer(middleware::from_fn(journaliser));
+    // Clé VAPID créée au premier démarrage ; POINTAGE_VAPID_SUB : contact du
+    // serveur, transmis au distributeur de notifications.
+    let cle = reveil::charger_cle(donnees).expect("clé VAPID");
+    let sub = std::env::var("POINTAGE_VAPID_SUB")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "mailto:admin@exemple.fr".into());
+    let reveil = std::sync::Arc::new(reveil::Reveil::nouveau(cle, sub));
+    let app = boite::routes(std::sync::Arc::new(b), reveil).layer(middleware::from_fn(journaliser));
     let l = tokio::net::TcpListener::bind(&adresse).await.expect("bind");
     log(format_args!(
         "boîte aux lettres en écoute sur http://{adresse}, plafond {} Mo",
