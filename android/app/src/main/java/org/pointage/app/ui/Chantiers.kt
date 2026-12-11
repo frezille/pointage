@@ -44,7 +44,7 @@ import org.pointage.app.Etat
 import org.pointage.app.Vue
 
 @Composable
-fun BarreHaute(titre: String, sousTitre: String?, retour: (() -> Unit)?, etat: Etat) {
+fun BarreHaute(titre: String, sousTitre: String?, retour: (() -> Unit)?, etat: Etat, plus: @Composable () -> Unit = {}) {
     TopAppBar(
         title = {
             Column {
@@ -54,6 +54,7 @@ fun BarreHaute(titre: String, sousTitre: String?, retour: (() -> Unit)?, etat: E
         },
         navigationIcon = { retour?.let { IconButton(it) { Icon(Pictos.retour, "Retour") } } },
         actions = {
+            plus()
             IconButton({ etat.synchroniser() }, enabled = !etat.occupe) { Icon(Pictos.synchro, "Synchroniser") }
         },
         colors = TopAppBarDefaults.topAppBarColors(

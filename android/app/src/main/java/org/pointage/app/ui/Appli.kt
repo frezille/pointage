@@ -16,6 +16,7 @@ fun Appli(etat: Etat) {
         when (val v = etat.vue) {
             Vue.Chantiers -> Chantiers(etat)
             Vue.Semaine -> Semaine(etat)
+            Vue.Equipe -> Equipe(etat)
             is Vue.Fil -> Fil(etat, v.canal)
             is Vue.Saisie -> Saisie(etat, v.canal, v.corrige)
         }
@@ -28,7 +29,7 @@ fun Appli(etat: Etat) {
     }
 }
 
-/** Barre basse : Chantiers et Semaine, comme dans la maquette. */
+/** Barre basse : Chantiers, Semaine et Équipe, comme dans la maquette. */
 @Composable
 fun BarreBasse(etat: Etat) {
     NavigationBar {
@@ -39,6 +40,10 @@ fun BarreBasse(etat: Etat) {
         NavigationBarItem(
             selected = etat.vue == Vue.Semaine, onClick = { etat.vue = Vue.Semaine },
             icon = { Icon(Pictos.semaine, null) }, label = { Text("Semaine") },
+        )
+        NavigationBarItem(
+            selected = etat.vue == Vue.Equipe, onClick = { etat.vue = Vue.Equipe },
+            icon = { Icon(Pictos.equipe, null) }, label = { Text("Équipe") },
         )
     }
 }

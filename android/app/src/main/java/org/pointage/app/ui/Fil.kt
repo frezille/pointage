@@ -55,7 +55,14 @@ fun Fil(etat: Etat, canal: String) {
     val liste = rememberLazyListState()
     LaunchedEffect(evs.size) { if (evs.isNotEmpty()) liste.scrollToItem(evs.size - 1) }
     Scaffold(
-        topBar = { BarreHaute(chantier?.client ?: "Chantier", chantier?.detail, { etat.vue = Vue.Chantiers }, etat) },
+        topBar = { BarreHaute(chantier?.client ?: "Chantier", chantier?.detail, { etat.vue = Vue.Chantiers }, etat) {
+            if (etat.role == "responsable" && chantier != null) {
+                TextButton({ etat.cloturer(canal, !chantier.clos) }, enabled = !etat.occupe,
+                    colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
+                    Text(if (chantier.clos) "Rouvrir" else "Clôturer")
+                }
+            }
+        } },
         bottomBar = { if (chantier?.clos == false) BarreSaisie(etat, canal) else Text("Chantier clôturé.", Modifier.padding(16.dp)) },
     ) { p ->
         LazyColumn(
@@ -71,23 +78,32 @@ fun Fil(etat: Etat, canal: String) {
     choix?.let { j -> ActionsJournee(etat, j) { choix = null } }
 }
 
-/** Barre du bas : message (étape suivante, grisé) et le gros bouton Pointer. */
+/** Barre du bas : message, et le gros bouton Pointer tant que le champ est vide. */
 @Composable
 private fun BarreSaisie(etat: Etat, canal: String) {
+    var texte by remember { mutableStateOf("") }
     Row(
         Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OutlinedTextField("", {}, Modifier.weight(1f), enabled = false, placeholder = { Text("Message (bientôt)") },
-            shape = RoundedCornerShape(24.dp))
-        Button(
-            { etat.vue = Vue.Saisie(canal) },
-            Modifier.height(52.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Color.White),
-        ) {
-            Icon(Pictos.horloge, null)
-            Text(" Pointer", fontWeight = FontWeight.SemiBold)
+        OutlinedTextField(texte, { texte = it.take(2000) }, Modifier.weight(1f), placeholder = { Text("Message") },
+            shape = RoundedCornerShape(24.dp), maxLines = 4)
+        if (texte.isNotBlank()) {
+            Button(
+                { etat.envoyerMessage(canal, texte.trim()) { texte = "" } },
+                Modifier.height(52.dp), enabled = !etat.occupe,
+                colors = ButtonDefaults.buttonColors(containerColor = Cobalt, contentColor = Color.White),
+            ) { Icon(Pictos.envoyer, "Envoyer") }
+        } else {
+            Button(
+                { etat.vue = Vue.Saisie(canal) },
+                Modifier.height(52.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Color.White),
+            ) {
+                Icon(Pictos.horloge, null)
+                Text(" Pointer", fontWeight = FontWeight.SemiBold)
+            }
         }
     }
 }
@@ -104,6 +120,7 @@ private fun Bulle(etat: Etat, e: JSONObject, journees: Map<String, Journee>, cho
             if (j == null) Systeme("${etat.nom(auteur)} : pointage annulé")
             else CartePointage(etat, j, e.optLong("ts"), moi) { if (moi) choisir(j) }
         }
+        "message.texte" -> Message(etat.nom(auteur), moi, heure(e.optLong("ts")), c.optString("texte"), inconnu = false)
         else -> Message(
             etat.nom(auteur), moi, heure(e.optLong("ts")),
             c.optString("apercu").ifBlank { e.optString("type") },

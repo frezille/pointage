@@ -20,6 +20,7 @@ import uniffi.pointage_ffi.Journee
 sealed interface Vue {
     data object Chantiers : Vue
     data object Semaine : Vue
+    data object Equipe : Vue
     data class Fil(val canal: String) : Vue
     data class Saisie(val canal: String, val corrige: Journee? = null) : Vue
 }
@@ -135,6 +136,38 @@ class Etat(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) { appareil.emettre(type, corps.toString()) }
         withContext(Dispatchers.Main) { ensuite() }
         withContext(Dispatchers.IO) { runCatching { synchro() } }
+    }
+
+    fun cloturer(canal: String, clos: Boolean) =
+        emettre(if (clos) "canal.cloture" else "canal.reouverture", JSONObject().put("canal", canal))
+
+    fun envoyerMessage(canal: String, texte: String, ensuite: () -> Unit) = emettre(
+        "message.texte",
+        JSONObject().put("canal", canal).put("texte", texte).put("apercu", texte.take(200)),
+        ensuite,
+    )
+
+    /**
+     * Invitation comme la PWA : seul le hash du code entre dans le journal, le code
+     * ne circule que dans le lien, valable 72 h.
+     */
+    fun inviter(role: String, lien: (String) -> Unit) {
+        val base = noeud
+        val id = appareil.idEntreprise()
+        if (base == null || id == null) {
+            message = "Invitation impossible : nœud inconnu."
+            return
+        }
+        val alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+        val hasard = java.security.SecureRandom()
+        val code = (0 until 12).joinToString("") { i ->
+            (if (i > 0 && i % 4 == 0) "-" else "") + alphabet[hasard.nextInt(alphabet.length)]
+        }
+        val empreinte = java.security.MessageDigest.getInstance("SHA-256").digest(code.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        val corps = JSONObject().put("code_hash", empreinte).put("role", role)
+            .put("expire", System.currentTimeMillis() + 72 * 3_600_000L)
+        emettre("invitation", corps) { lien("$base/#rejoindre=$code&e=$id&v=2") }
     }
 
     // ---------- état dérivé du journal ----------

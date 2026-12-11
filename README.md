@@ -90,7 +90,7 @@ cd android && ./gradlew assembleDebug        # compile aussi le cœur Rust (carg
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Téléphone en mode développeur (débogage USB ou Wi-Fi). Pour rejoindre : créer une invitation dans la PWA (onglet Équipe), coller le lien ou le code dans l'appli. L'appli native ne passe pas un proxy d'authentification : en debug, donner l'adresse locale du nœud (HTTP autorisé en debug seulement).
+Téléphone en mode développeur (débogage USB ou Wi-Fi). Pour rejoindre : créer une invitation (onglet Équipe de la PWA ou de l'appli), coller le lien ou le code dans l'appli. L'appli native ne passe pas un proxy d'authentification : en debug, donner l'adresse locale du nœud (HTTP autorisé en debug seulement).
 
 ## Contribuer
 

@@ -23,5 +23,7 @@ object Pictos {
     val horloge = trait("M12 3.5a8.5 8.5 0 1 0 0.01 0M12 7.5V12l3 2")
     val chat = trait("M4 5h16v11H9l-5 4z")
     val semaine = trait("M4 5h16v15H4zM4 10h16M9 3v4M15 3v4")
+    val envoyer = trait("M4 12l16-8-6 16-3-7z")
+    val equipe = trait("M9 11a3.5 3.5 0 1 0 0.01 0M2.5 20c0-3.5 3-5.5 6.5-5.5s6.5 2 6.5 5.5M17 8a3 3 0 0 1 0 6M18.5 15c2 .6 3 2.3 3 5")
     val synchro = trait("M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5")
 }
