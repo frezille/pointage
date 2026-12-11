@@ -103,6 +103,31 @@ impl Journal {
             .collect()
     }
 
+    /// Fichier local (adressé par son SHA-256) scellé pour la boîte :
+    /// (nom dans la boîte, enveloppe). Refuse des octets qui n'ont pas ce hash.
+    pub fn fichier_pour_boite(
+        &self,
+        hash: &str,
+        octets: &[u8],
+    ) -> Result<(String, Vec<u8>), String> {
+        let (epoque, cle) = self.cle_boite()?;
+        let id = crate::boite::id_boite(&cle);
+        let env = crate::boite::sceller_fichier(&cle, epoque, &id, hash, octets)?;
+        Ok((crate::boite::nom_fichier(&cle, hash), env))
+    }
+
+    /// Ouvre un fichier reçu de la boîte ; refuse tout ce qui n'a pas le hash attendu.
+    pub fn recevoir_fichier_boite(&self, hash: &str, enveloppe: &[u8]) -> Result<Vec<u8>, String> {
+        let (_, cle) = self.cle_boite()?;
+        crate::boite::ouvrir_fichier(&cle, &crate::boite::id_boite(&cle), hash, enveloppe)
+    }
+
+    /// Nom dans la boîte du fichier de hash `hash`.
+    pub fn nom_fichier_boite(&self, hash: &str) -> Result<String, String> {
+        let (_, cle) = self.cle_boite()?;
+        Ok(crate::boite::nom_fichier(&cle, hash))
+    }
+
     /// La boîte a accepté cet événement.
     pub fn marquer_depose(&self, hash: &str) -> Result<(), String> {
         self.db
@@ -424,6 +449,24 @@ mod tests {
         );
         assert_eq!(tel.verifier_tout().unwrap(), 0);
         std::fs::remove_dir_all(d).unwrap();
+        std::fs::remove_dir_all(d2).unwrap();
+    }
+
+    #[test]
+    fn fichier_passe_d_un_appareil_a_l_autre_par_la_boite() {
+        let (mut alice, d1) = journal_vierge();
+        alice.creer_entreprise("Mon entreprise", "Alice").unwrap();
+        let (bob, d2) = journal_vierge();
+        bob.adopter_cle(&alice.cle_entreprise().unwrap().unwrap())
+            .unwrap();
+        let clair = b"photo".to_vec();
+        let hash = sha256_hex(&clair);
+        let (nom, env) = alice.fichier_pour_boite(&hash, &clair).unwrap();
+        assert_eq!(bob.nom_fichier_boite(&hash).unwrap(), nom);
+        assert_eq!(bob.recevoir_fichier_boite(&hash, &env).unwrap(), clair);
+        let autre = sha256_hex(b"autre");
+        assert!(bob.recevoir_fichier_boite(&autre, &env).is_err());
+        std::fs::remove_dir_all(d1).unwrap();
         std::fs::remove_dir_all(d2).unwrap();
     }
 

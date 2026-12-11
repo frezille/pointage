@@ -16,9 +16,19 @@ Référence de l'ADR 0006. La boîte relaie des enveloppes qu'elle ne peut pas l
 
 - `POST /boite/{id}` : corps brut (enveloppe, 6 Mo au plus). Réponse `{"rang": N}`.
 - `GET /boite/{id}?depuis=N` : `{"enveloppes":[{"rang":N,"enveloppe":"<hex>"}]}`, 500 au plus (et environ 8 Mo) par réponse, par rang croissant. Une boîte inconnue donne une liste vide.
+- `PUT /boite/{id}/fichiers/{nom}` : corps brut (enveloppe d'un fichier, 5 Mo + 1 Ko au plus), même jeton. Idempotent (un nom déjà présent n'est ni réécrit ni recompté). `{"ok":true}`.
+- `GET /boite/{id}/fichiers/{nom}` : l'enveloppe brute, ou 404 tant que le fichier n'est pas déposé (le téléphone réessaie plus tard).
+- `nom` : 64 hexadécimaux minuscules, validés avant tout accès au stockage.
 - Erreurs : 400 (identifiant ou enveloppe invalide), 401 (jeton manquant ou refusé), 500. Message sobre `{"erreur":"..."}`.
 - `id` : 64 caractères hexadécimaux minuscules.
-- Stockage : `<donnees>/boite.sqlite`, en ajout seul (triggers contre UPDATE et DELETE). Ni journal, ni `noeud.cle`.
+- Stockage : `<donnees>/boite.sqlite` (tables `enveloppes` et `fichiers`, comptées ensemble dans le plafond POINTAGE_BOITE_MAX_MO, refus 507), en ajout seul (triggers contre UPDATE et DELETE). Ni journal, ni `noeud.cle`.
+
+## Fichiers (photos)
+
+- Nom dans la boîte = hex(SHA-256("pointage-fichier-v1" || clé || hash_clair)) : sans la clé, le serveur ne relie pas le fichier à son empreinte en clair.
+- Enveloppe de même format que les événements ; le clair est le fichier brut ; données associées = identifiant de boîte || hash_clair (ASCII).
+- À l'ouverture, SHA-256(clair) doit valoir hash_clair, sinon refus.
+- L'appareil dépose ses photos avant les enveloppes d'événements (liste `photos_boite`, distincte de celle du nœud) et télécharge après réception celles qui manquent.
 
 ## Côté appareil
 

@@ -20,6 +20,8 @@ pub const VERSION_ENVELOPPE: u8 = 1;
 /// Taille maximale d'une enveloppe acceptée par la boîte, en octets.
 pub const ENVELOPPE_MAX: usize = 6 * 1024 * 1024;
 const ENTETE: usize = 1 + 4 + 24;
+/// Taille maximale d'un fichier chiffré : photo maximale + marge d'enveloppe.
+pub const FICHIER_MAX: usize = crate::journal::PHOTO_TAILLE_MAX as usize + 1024;
 
 /// Identifiant public de la boîte, dérivé de la clé : hex(SHA-256("pointage-boite-v1" || clé)).
 pub fn id_boite(cle: &[u8]) -> String {
@@ -55,19 +57,11 @@ fn chiffre(cle: &[u8]) -> Result<XChaCha20Poly1305, String> {
     XChaCha20Poly1305::new_from_slice(cle).map_err(|_| "clé d'entreprise invalide".to_string())
 }
 
-/// Chiffre un événement (charge + signature) pour la boîte de `cle`.
-pub fn sceller(cle: &[u8], epoque: u32, charge: &str, sig: &str) -> Result<Vec<u8>, String> {
-    let clair = json!({ "charge": charge, "sig": sig }).to_string();
+/// Chiffre des octets pour la boîte de `cle`, avec des données associées.
+fn sceller_octets(cle: &[u8], epoque: u32, aad: &[u8], clair: &[u8]) -> Result<Vec<u8>, String> {
     let nonce = aleatoire::<24>();
-    let aad = id_boite(cle);
     let chiffre = chiffre(cle)?
-        .encrypt(
-            &XNonce::from(nonce),
-            Payload {
-                msg: clair.as_bytes(),
-                aad: aad.as_bytes(),
-            },
-        )
+        .encrypt(&XNonce::from(nonce), Payload { msg: clair, aad })
         .map_err(|_| "chiffrement impossible".to_string())?;
     let mut sortie = Vec::with_capacity(ENTETE + chiffre.len());
     sortie.push(VERSION_ENVELOPPE);
@@ -77,30 +71,79 @@ pub fn sceller(cle: &[u8], epoque: u32, charge: &str, sig: &str) -> Result<Vec<u
     Ok(sortie)
 }
 
-/// Ouvre une enveloppe : renvoie (charge, signature). Ne vérifie PAS la
-/// signature : c'est l'admission du journal qui s'en charge.
-pub fn ouvrir(cle: &[u8], enveloppe: &[u8]) -> Result<(String, String), String> {
+fn ouvrir_octets(cle: &[u8], aad: &[u8], enveloppe: &[u8]) -> Result<Vec<u8>, String> {
     if enveloppe.len() <= ENTETE || enveloppe[0] != VERSION_ENVELOPPE {
         return Err("enveloppe inconnue".into());
     }
     let nonce: [u8; 24] = enveloppe[5..ENTETE]
         .try_into()
         .map_err(|_| "enveloppe mal formée")?;
-    let aad = id_boite(cle);
-    let clair = chiffre(cle)?
+    chiffre(cle)?
         .decrypt(
             &XNonce::from(nonce),
             Payload {
                 msg: &enveloppe[ENTETE..],
-                aad: aad.as_bytes(),
+                aad,
             },
         )
-        .map_err(|_| "enveloppe illisible".to_string())?;
+        .map_err(|_| "enveloppe illisible".to_string())
+}
+
+/// Chiffre un événement (charge + signature) pour la boîte de `cle`.
+pub fn sceller(cle: &[u8], epoque: u32, charge: &str, sig: &str) -> Result<Vec<u8>, String> {
+    let clair = json!({ "charge": charge, "sig": sig }).to_string();
+    sceller_octets(cle, epoque, id_boite(cle).as_bytes(), clair.as_bytes())
+}
+
+/// Ouvre une enveloppe : renvoie (charge, signature). Ne vérifie PAS la
+/// signature : c'est l'admission du journal qui s'en charge.
+pub fn ouvrir(cle: &[u8], enveloppe: &[u8]) -> Result<(String, String), String> {
+    let clair = ouvrir_octets(cle, id_boite(cle).as_bytes(), enveloppe)?;
     let v: Value = serde_json::from_slice(&clair).map_err(|_| "enveloppe mal formée")?;
     match (v["charge"].as_str(), v["sig"].as_str()) {
         (Some(c), Some(s)) => Ok((c.to_string(), s.to_string())),
         _ => Err("enveloppe mal formée".into()),
     }
+}
+
+/// Nom d'un fichier dans la boîte : hex(SHA-256("pointage-fichier-v1" || clé
+/// || hash_clair)). Sans la clé, le serveur ne peut pas le relier à l'empreinte
+/// en clair du fichier.
+pub fn nom_fichier(cle: &[u8], hash_clair: &str) -> String {
+    hex::encode(
+        Sha256::new()
+            .chain_update(b"pointage-fichier-v1")
+            .chain_update(cle)
+            .chain_update(hash_clair.as_bytes())
+            .finalize(),
+    )
+}
+
+/// Chiffre un fichier (déjà adressé par le SHA-256 de son clair) pour la boîte.
+pub fn sceller_fichier(
+    cle: &[u8],
+    epoque: u32,
+    id_boite: &str,
+    hash_clair: &str,
+    octets: &[u8],
+) -> Result<Vec<u8>, String> {
+    let aad = [id_boite.as_bytes(), hash_clair.as_bytes()].concat();
+    sceller_octets(cle, epoque, &aad, octets)
+}
+
+/// Ouvre l'enveloppe d'un fichier et vérifie que le clair a bien l'empreinte attendue.
+pub fn ouvrir_fichier(
+    cle: &[u8],
+    id_boite: &str,
+    hash_clair: &str,
+    enveloppe: &[u8],
+) -> Result<Vec<u8>, String> {
+    let aad = [id_boite.as_bytes(), hash_clair.as_bytes()].concat();
+    let clair = ouvrir_octets(cle, &aad, enveloppe)?;
+    if hex::encode(Sha256::digest(&clair)) != hash_clair {
+        return Err("fichier altéré".into());
+    }
+    Ok(clair)
 }
 
 /// Époque de la clé qui a scellé l'enveloppe (0 pour la première).
@@ -171,6 +214,13 @@ impl Boite {
              CREATE TABLE IF NOT EXISTS enveloppes (
                rang INTEGER PRIMARY KEY AUTOINCREMENT, boite TEXT NOT NULL,
                recu_le INTEGER NOT NULL, donnees BLOB NOT NULL);
+             CREATE TABLE IF NOT EXISTS fichiers (
+               boite TEXT NOT NULL, nom TEXT NOT NULL, donnees BLOB NOT NULL,
+               PRIMARY KEY (boite, nom));
+             CREATE TRIGGER IF NOT EXISTS fichiers_pas_de_modif BEFORE UPDATE ON fichiers
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
+             CREATE TRIGGER IF NOT EXISTS fichiers_pas_de_suppr BEFORE DELETE ON fichiers
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
              CREATE INDEX IF NOT EXISTS enveloppes_boite ON enveloppes (boite, rang);
              CREATE TRIGGER IF NOT EXISTS boites_pas_de_modif BEFORE UPDATE ON boites
                BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
@@ -252,6 +302,69 @@ impl Boite {
         r
     }
 
+    /// Dépose un fichier chiffré ; idempotent (un nom déjà présent n'est pas
+    /// réécrit ni recompté). Compte dans le plafond comme une enveloppe.
+    pub fn deposer_fichier(
+        &self,
+        id: &str,
+        jeton: &str,
+        nom: &str,
+        octets: &[u8],
+    ) -> Result<(), ErreurBoite> {
+        if !id_valide(nom) {
+            return Err(ErreurBoite::EnveloppeInvalide);
+        }
+        if octets.len() <= ENTETE || octets.len() > FICHIER_MAX || octets[0] != VERSION_ENVELOPPE {
+            return Err(ErreurBoite::EnveloppeInvalide);
+        }
+        let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        db.execute_batch("BEGIN IMMEDIATE")?;
+        let r = (|| {
+            Self::controler(&db, id, jeton, true)?;
+            let present: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM fichiers WHERE boite=?1 AND nom=?2)",
+                params![id, nom],
+                |r| r.get(0),
+            )?;
+            if present {
+                return Ok(());
+            }
+            if Self::taille(&db)? + octets.len() as u64 > self.plafond {
+                return Err(ErreurBoite::Pleine);
+            }
+            db.execute(
+                "INSERT INTO fichiers (boite, nom, donnees) VALUES (?1, ?2, ?3)",
+                params![id, nom, octets],
+            )?;
+            Ok(())
+        })();
+        db.execute_batch(if r.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
+        r
+    }
+
+    /// Fichier chiffré de la boîte, ou None s'il n'est pas (encore) déposé.
+    pub fn lire_fichier(
+        &self,
+        id: &str,
+        jeton: &str,
+        nom: &str,
+    ) -> Result<Option<Vec<u8>>, ErreurBoite> {
+        if !id_valide(nom) {
+            return Err(ErreurBoite::EnveloppeInvalide);
+        }
+        let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        if !Self::controler(&db, id, jeton, false)? {
+            return Ok(None);
+        }
+        Ok(db
+            .query_row(
+                "SELECT donnees FROM fichiers WHERE boite=?1 AND nom=?2",
+                params![id, nom],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
     /// Enveloppes de la boîte au-delà du rang `depuis`, avec leur rang.
     /// Une boîte inconnue est vide : un identifiant ne se devine pas.
     pub fn lire(
@@ -303,6 +416,31 @@ mod tests {
         );
         // Nonce aléatoire : deux scellés du même clair diffèrent.
         assert_ne!(e, sceller(&cle(1), 0, "{\"a\":1}", "abcd").unwrap());
+    }
+
+    #[test]
+    fn fichier_aller_retour_et_refus() {
+        let c = cle(1);
+        let clair = b"octets de photo".to_vec();
+        let h = hex::encode(Sha256::digest(&clair));
+        let id = id_boite(&c);
+        let e = sceller_fichier(&c, 0, &id, &h, &clair).unwrap();
+        assert_eq!(ouvrir_fichier(&c, &id, &h, &e).unwrap(), clair);
+        assert_ne!(nom_fichier(&c, &h), h);
+        assert_ne!(nom_fichier(&c, &h), nom_fichier(&cle(2), &h));
+        assert!(
+            ouvrir_fichier(&cle(2), &id, &h, &e).is_err(),
+            "mauvaise clé"
+        );
+        let mut alt = e.clone();
+        let n = alt.len();
+        alt[n - 1] ^= 1;
+        assert!(ouvrir_fichier(&c, &id, &h, &alt).is_err(), "altération");
+        let autre = hex::encode(Sha256::digest(b"autre"));
+        assert!(ouvrir_fichier(&c, &id, &autre, &e).is_err(), "mauvais hash");
+        // Scellé sous un hash qui n'est pas celui du clair : refusé à l'ouverture.
+        let faux = sceller_fichier(&c, 0, &id, &autre, &clair).unwrap();
+        assert!(ouvrir_fichier(&c, &id, &autre, &faux).is_err());
     }
 
     #[test]

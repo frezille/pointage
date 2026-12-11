@@ -7,6 +7,7 @@
 - ADR 0006 (accepté) : synchronisation sans nœud par une boîte aux lettres qui ne stocke que des événements chiffrés par une clé de l'entreprise.
 
 ### Ajouté (ADR 0006)
+- Boîte : les photos (`message.photo`) passent par la boîte, chiffrées avec la clé d'entreprise (`PUT/GET /boite/{id}/fichiers/{nom}`, nom = SHA-256 dérivé de la clé, plafond et refus 507 communs avec les enveloppes), synchro Android et Worker.
 - Boîte aux lettres chiffrée : enveloppes XChaCha20-Poly1305 (crate `chacha20poly1305` 0.11), clé d'entreprise créée sur l'appareil et transmise dans le lien d'invitation (fragment `k`), `serve --boite` du nœud (`POST/GET /boite/{id}`, stockage `boite.sqlite` en ajout seul), synchro Android par boîte (dépôt, lecture, rejoindre sans nœud), pont UniFFI. Format et routes : docs/boite.md.
 
 ### Ajouté (ADR 0005)

@@ -37,6 +37,8 @@ class Synchro(
         val adresse = prefs.getString("boite", null) ?: return
         val id = appareil.idBoite() ?: return
         val b = Boite(adresse, id, appareil.jetonBoite() ?: return)
+        // Les photos d'abord, pour qu'elles soient là quand l'événement arrive.
+        deposerPhotosBoite(b)
         for (e in appareil.aDeposer()) {
             b.deposer(e.octets)
             appareil.marquerDepose(e.hash)
@@ -47,6 +49,38 @@ class Synchro(
             if (page.isEmpty()) break
             appareil.recevoirEnveloppes(page.map { it.second })
             prefs.edit().putLong("rang_boite", page.maxOf { it.first }).apply()
+        }
+        telechargerPhotosBoite(b)
+    }
+
+    /** Dépose dans la boîte mes photos pas encore déposées (liste distincte de celle du nœud). */
+    private fun deposerPhotosBoite(b: Boite) {
+        val deposees = prefs.getStringSet("photos_boite", emptySet())!!.toMutableSet()
+        val moi = appareil.clePublique()
+        for (e in photos().filter { it.optString("auteur") == moi }) {
+            val hash = e.getJSONObject("corps").getString("fichier")
+            val f = File(dossier, hash)
+            if (hash in deposees || !f.exists()) continue
+            val sceller = appareil.fichierPourBoite(hash, f.readBytes())
+            b.deposerFichier(sceller.nom, sceller.enveloppe)
+            deposees.add(hash)
+            prefs.edit().putStringSet("photos_boite", deposees).apply()
+        }
+    }
+
+    /** Télécharge les photos référencées et absentes ; 404 ou fichier invalide : on réessaiera plus tard. */
+    private fun telechargerPhotosBoite(b: Boite) {
+        dossier.mkdirs()
+        for (e in photos()) {
+            val hash = e.getJSONObject("corps").optString("fichier")
+            val f = File(dossier, hash)
+            if (f.exists() || !Regex("[0-9a-f]{64}").matches(hash)) continue
+            val enveloppe = b.lireFichier(appareil.nomFichierBoite(hash)) ?: continue
+            // L'ouverture vérifie le chiffrement et le SHA-256 du clair.
+            val octets = runCatching { appareil.recevoirFichierBoite(hash, enveloppe) }.getOrNull() ?: continue
+            val tmp = File(dossier, "$hash.tmp")
+            tmp.writeBytes(octets)
+            tmp.renameTo(f)
         }
     }
 

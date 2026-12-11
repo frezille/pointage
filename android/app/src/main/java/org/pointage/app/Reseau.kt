@@ -106,4 +106,15 @@ class Boite(adresse: String, private val id: String, private val jeton: String) 
             e.getLong("rang") to e.getString("enveloppe").chunked(2).map { h -> h.toInt(16).toByte() }.toByteArray()
         }
     }
+
+    fun deposerFichier(nom: String, enveloppe: ByteArray) {
+        r.put("/boite/$id/fichiers/$nom", enveloppe, entetes)
+    }
+
+    /** Enveloppe du fichier, ou null tant qu'il n'est pas déposé (404). */
+    fun lireFichier(nom: String): ByteArray? = try {
+        r.getOctets("/boite/$id/fichiers/$nom", entetes)
+    } catch (e: IOException) {
+        if (e.message?.startsWith("Nœud : erreur 404") == true) null else throw e
+    }
 }

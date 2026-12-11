@@ -43,6 +43,13 @@ pub struct Enveloppe {
     pub octets: Vec<u8>,
 }
 
+/// Un fichier scellé pour la boîte : son nom dans la boîte et son enveloppe.
+#[derive(uniffi::Record)]
+pub struct FichierBoite {
+    pub nom: String,
+    pub enveloppe: Vec<u8>,
+}
+
 /// Bilan d'une lecture de boîte : enveloppes nouvelles, déjà connues, refusées.
 #[derive(uniffi::Record)]
 pub struct Reception {
@@ -212,6 +219,22 @@ impl Appareil {
             .into_iter()
             .map(|(hash, octets)| Enveloppe { hash, octets })
             .collect())
+    }
+
+    /// Scelle un fichier local (octets de clair, adressé par `hash`) pour la boîte.
+    pub fn fichier_pour_boite(&self, hash: String, octets: Vec<u8>) -> R<FichierBoite> {
+        let (nom, enveloppe) = self.j().fichier_pour_boite(&hash, &octets)?;
+        Ok(FichierBoite { nom, enveloppe })
+    }
+
+    /// Nom, dans la boîte, du fichier de ce hash (pour le télécharger).
+    pub fn nom_fichier_boite(&self, hash: String) -> R<String> {
+        Ok(self.j().nom_fichier_boite(&hash)?)
+    }
+
+    /// Ouvre un fichier reçu de la boîte ; erreur si le clair n'a pas ce hash.
+    pub fn recevoir_fichier_boite(&self, hash: String, enveloppe: Vec<u8>) -> R<Vec<u8>> {
+        Ok(self.j().recevoir_fichier_boite(&hash, &enveloppe)?)
     }
 
     pub fn marquer_depose(&self, hash: String) -> R<()> {
