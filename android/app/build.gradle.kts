@@ -42,6 +42,8 @@ dependencies {
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     // Synchro périodique en arrière-plan.
     implementation("androidx.work:work-runtime-ktx:2.12.0")
+    // Réveil par UnifiedPush (distributeur ntfy) quand un dépôt arrive dans la boîte.
+    implementation("org.unifiedpush.android:connector:3.3.6")
 }
 
 // ---------- cœur Rust (ADR 0004) ----------

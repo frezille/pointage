@@ -6,6 +6,14 @@
 
 use super::*;
 
+/// Sort de l'admission d'une enveloppe reçue de la boîte.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Reception {
+    Nouvelle,
+    Connue,
+    Refusee,
+}
+
 impl Journal {
     /// Seule genèse que cet appareil admettra : le `e` de son invitation.
     /// Sans effet une fois l'entreprise connue.
@@ -30,7 +38,176 @@ impl Journal {
             json!({ "nom": entreprise.trim(), "responsable": prenom.trim() }),
         );
         self.adoption = false;
-        r
+        let hash = r?;
+        self.adopter_cle(&aleatoire::<32>())?;
+        Ok(hash)
+    }
+
+    /// Clé de l'entreprise (dernière époque), si cet appareil la connaît.
+    pub fn cle_entreprise(&self) -> Result<Option<Vec<u8>>, String> {
+        Ok(self.cle_courante()?.map(|(_, c)| c))
+    }
+
+    fn cle_courante(&self) -> Result<Option<(u32, Vec<u8>)>, String> {
+        self.db
+            .query_row(
+                "SELECT epoque, cle FROM cles ORDER BY epoque DESC LIMIT 1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()
+            .map_err(|e| e.to_string())
+    }
+
+    /// Appareil qui rejoint : range la clé reçue dans l'invitation (époque 0).
+    /// Refusée si l'appareil a déjà une clé différente.
+    pub fn adopter_cle(&self, cle: &[u8]) -> Result<(), String> {
+        if cle.len() != 32 {
+            return Err("clé d'entreprise invalide".into());
+        }
+        match self.cle_entreprise()? {
+            Some(c) if c == cle => Ok(()),
+            Some(_) => Err("une autre clé d'entreprise est déjà rangée".into()),
+            None => self
+                .db
+                .execute("INSERT INTO cles (epoque, cle) VALUES (0, ?1)", [cle])
+                .map(|_| ())
+                .map_err(|e| e.to_string()),
+        }
+    }
+
+    fn cle_boite(&self) -> Result<(u32, Vec<u8>), String> {
+        self.cle_courante()?
+            .ok_or_else(|| "pas de clé d'entreprise sur cet appareil".to_string())
+    }
+
+    /// Événements locaux pas encore déposés dans la boîte, déjà scellés :
+    /// (hash, enveloppe), dans l'ordre du journal.
+    pub fn a_deposer(&self) -> Result<Vec<(String, Vec<u8>)>, String> {
+        let (epoque, cle) = self.cle_boite()?;
+        let mut st = self
+            .db
+            .prepare(
+                "SELECT hash, charge, sig FROM evenements
+                 WHERE hash NOT IN (SELECT hash FROM deposes) ORDER BY rang",
+            )
+            .map_err(|e| e.to_string())?;
+        let lignes: Vec<(String, String, String)> = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        lignes
+            .into_iter()
+            .map(|(h, c, s)| Ok((h, crate::boite::sceller(&cle, epoque, &c, &s)?)))
+            .collect()
+    }
+
+    /// Fichier local (adressé par son SHA-256) scellé pour la boîte :
+    /// (nom dans la boîte, enveloppe). Refuse des octets qui n'ont pas ce hash.
+    pub fn fichier_pour_boite(
+        &self,
+        hash: &str,
+        octets: &[u8],
+    ) -> Result<(String, Vec<u8>), String> {
+        let (epoque, cle) = self.cle_boite()?;
+        let id = crate::boite::id_boite(&cle);
+        let env = crate::boite::sceller_fichier(&cle, epoque, &id, hash, octets)?;
+        Ok((crate::boite::nom_fichier(&cle, hash), env))
+    }
+
+    /// Ouvre un fichier reçu de la boîte ; refuse tout ce qui n'a pas le hash attendu.
+    pub fn recevoir_fichier_boite(&self, hash: &str, enveloppe: &[u8]) -> Result<Vec<u8>, String> {
+        let (_, cle) = self.cle_boite()?;
+        crate::boite::ouvrir_fichier(&cle, &crate::boite::id_boite(&cle), hash, enveloppe)
+    }
+
+    /// Nom dans la boîte du fichier de hash `hash`.
+    pub fn nom_fichier_boite(&self, hash: &str) -> Result<String, String> {
+        let (_, cle) = self.cle_boite()?;
+        Ok(crate::boite::nom_fichier(&cle, hash))
+    }
+
+    /// La boîte a accepté cet événement.
+    pub fn marquer_depose(&self, hash: &str) -> Result<(), String> {
+        self.db
+            .execute("INSERT OR IGNORE INTO deposes (hash) VALUES (?1)", [hash])
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Ouvre une enveloppe venue de la boîte et la passe par l'admission normale :
+    /// le téléphone vérifie signature, chaîne et rôle, la boîte n'est pas crue.
+    /// Une enveloppe qui s'ouvre mais n'est pas admissible (elle devance son
+    /// prédécesseur ou son canal) est mise en attente puis réessayée ; une
+    /// enveloppe qui ne s'ouvre pas est seulement comptée comme refusée.
+    pub fn recevoir_enveloppe(&mut self, octets: &[u8]) -> Result<Reception, String> {
+        let (_, cle) = self.cle_boite()?;
+        let Ok((charge, sig)) = crate::boite::ouvrir(&cle, octets) else {
+            return Ok(Reception::Refusee);
+        };
+        let connue = self.charge_de(&sha256_hex(charge.as_bytes()))?.is_some();
+        match self.ajouter(&charge, &sig) {
+            Ok(r) => {
+                // Ce qui vient de la boîte n'a pas à y retourner.
+                self.marquer_depose(r["hash"].as_str().unwrap_or(""))?;
+                self.reessayer_en_attente()?;
+                Ok(if connue {
+                    Reception::Connue
+                } else {
+                    Reception::Nouvelle
+                })
+            }
+            Err(_) => {
+                self.db
+                    .execute(
+                        "INSERT OR IGNORE INTO en_attente (hash, charge, sig) VALUES (?1, ?2, ?3)",
+                        [&sha256_hex(charge.as_bytes()), &charge, &sig],
+                    )
+                    .map_err(|e| e.to_string())?;
+                Ok(Reception::Refusee)
+            }
+        }
+    }
+
+    /// Réessaie les événements en attente tant qu'au moins un est admis.
+    pub fn reessayer_en_attente(&mut self) -> Result<(), String> {
+        loop {
+            let mut st = self
+                .db
+                .prepare(
+                    "SELECT charge, sig FROM en_attente
+                     WHERE hash NOT IN (SELECT hash FROM evenements) ORDER BY rowid",
+                )
+                .map_err(|e| e.to_string())?;
+            let lignes: Vec<(String, String)> = st
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+                .map_err(|e| e.to_string())?
+                .collect::<Result<_, _>>()
+                .map_err(|e| e.to_string())?;
+            drop(st);
+            let mut admis = false;
+            for (charge, sig) in lignes {
+                if let Ok(r) = self.ajouter(&charge, &sig) {
+                    self.marquer_depose(r["hash"].as_str().unwrap_or(""))?;
+                    admis = true;
+                }
+            }
+            if !admis {
+                return Ok(());
+            }
+        }
+    }
+
+    /// Nombre d'événements reçus mais pas encore admis.
+    pub fn en_attente(&self) -> Result<u32, String> {
+        self.db
+            .query_row(
+                "SELECT COUNT(*) FROM en_attente WHERE hash NOT IN (SELECT hash FROM evenements)",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())
     }
 
     /// Signe l'adhésion (premier événement de l'appareil) sans l'écrire : elle
@@ -47,6 +224,13 @@ impl Journal {
             .to_string();
         let sig = hex::encode(self.cle.sign(charge.as_bytes()).to_bytes());
         Ok((charge, sig))
+    }
+
+    /// Adhésion locale, sans nœud : une fois l'historique reçu (la boîte l'a
+    /// livré, invitation comprise), signe et écrit l'adhésion de cet appareil.
+    pub fn adherer(&mut self, code: &str, nom: &str) -> Result<(), String> {
+        let (charge, sig) = self.preparer_adhesion(code, nom)?;
+        self.ajouter(&charge, &sig).map(|_| ())
     }
 
     /// Ajoute un lot reçu d'un pair, dans l'ordre. Les événements propres reçus
@@ -266,5 +450,161 @@ mod tests {
         assert_eq!(tel.verifier_tout().unwrap(), 0);
         std::fs::remove_dir_all(d).unwrap();
         std::fs::remove_dir_all(d2).unwrap();
+    }
+
+    #[test]
+    fn fichier_passe_d_un_appareil_a_l_autre_par_la_boite() {
+        let (mut alice, d1) = journal_vierge();
+        alice.creer_entreprise("Mon entreprise", "Alice").unwrap();
+        let (bob, d2) = journal_vierge();
+        bob.adopter_cle(&alice.cle_entreprise().unwrap().unwrap())
+            .unwrap();
+        let clair = b"photo".to_vec();
+        let hash = sha256_hex(&clair);
+        let (nom, env) = alice.fichier_pour_boite(&hash, &clair).unwrap();
+        assert_eq!(bob.nom_fichier_boite(&hash).unwrap(), nom);
+        assert_eq!(bob.recevoir_fichier_boite(&hash, &env).unwrap(), clair);
+        let autre = sha256_hex(b"autre");
+        assert!(bob.recevoir_fichier_boite(&autre, &env).is_err());
+        std::fs::remove_dir_all(d1).unwrap();
+        std::fs::remove_dir_all(d2).unwrap();
+    }
+
+    #[test]
+    fn deux_appareils_se_synchronisent_par_enveloppes_seulement() {
+        let (mut alice, d1) = journal_vierge();
+        alice.creer_entreprise("Mon entreprise", "Alice").unwrap();
+        let cle = alice.cle_entreprise().unwrap().unwrap();
+        assert_eq!(cle.len(), 32);
+        let canal = alice
+            .emettre("canal.creation", json!({"client":"C"}))
+            .unwrap();
+        let code = "TECH-0001";
+        let corps = json!({"code_hash": sha256_hex(code.as_bytes()), "role":"technicien", "expire": now_ms() + 3_600_000});
+        alice.emettre("invitation", corps).unwrap();
+        let journee = |jour: &str, base: i64| {
+            json!({"canal":canal,"jour":jour,
+            "depart":{"heure":base,"lieu":"atelier"},"retour":{"heure":base + 585 * 60_000,"lieu":"atelier"},
+            "trajet_aller_min":45,"trajet_retour_min":50,"pause_min":45})
+        };
+        alice
+            .emettre("pointage.journee", journee("2026-12-10", 1_797_000_000_000))
+            .unwrap();
+
+        // La boîte n'est qu'une liste d'enveloppes.
+        let mut boite: Vec<Vec<u8>> = vec![];
+        let deposer = |j: &Journal, boite: &mut Vec<Vec<u8>>| {
+            for (h, env) in j.a_deposer().unwrap() {
+                boite.push(env);
+                j.marquer_depose(&h).unwrap();
+            }
+        };
+        deposer(&alice, &mut boite);
+        assert_eq!(boite.len(), 4);
+        assert!(alice.a_deposer().unwrap().is_empty());
+
+        let (mut bob, d2) = journal_vierge();
+        assert!(bob.a_deposer().is_err(), "pas de clé, pas de boîte");
+        assert!(bob.adopter_cle(&[1; 5]).is_err());
+        bob.adopter_cle(&cle).unwrap();
+        bob.attendre_entreprise(&alice.id_entreprise().unwrap().unwrap())
+            .unwrap();
+        let mut lues = 0;
+        for env in &boite {
+            assert_eq!(bob.recevoir_enveloppe(env).unwrap(), Reception::Nouvelle);
+            lues += 1;
+        }
+        assert_eq!(lues, 4);
+        // Rejouée : connue, rien ne casse.
+        assert_eq!(
+            bob.recevoir_enveloppe(&boite[0]).unwrap(),
+            Reception::Connue
+        );
+        // Reçu de la boîte = déjà déposé : Bob ne renvoie rien.
+        assert!(bob.a_deposer().unwrap().is_empty());
+
+        bob.adherer(code, "Bob").unwrap();
+        bob.emettre("pointage.journee", journee("2026-12-11", 1_797_100_000_000))
+            .unwrap();
+        deposer(&bob, &mut boite);
+        assert_eq!(boite.len(), 6);
+
+        for env in &boite[4..] {
+            assert_eq!(alice.recevoir_enveloppe(env).unwrap(), Reception::Nouvelle);
+        }
+        assert_eq!(alice.verifier_tout().unwrap(), bob.verifier_tout().unwrap());
+        assert_eq!(alice.membres().unwrap().len(), 2);
+
+        // Enveloppe d'une autre entreprise : refusée sans bloquer.
+        let autre = crate::boite::sceller(&[9; 32], 0, "x", "y").unwrap();
+        assert_eq!(
+            alice.recevoir_enveloppe(&autre).unwrap(),
+            Reception::Refusee
+        );
+        // Enveloppe valide mais événement forgé (signature fausse) : refusée.
+        let forge = crate::boite::sceller(&cle, 0, "{\"auteur\":\"00\"}", "00").unwrap();
+        assert_eq!(
+            alice.recevoir_enveloppe(&forge).unwrap(),
+            Reception::Refusee
+        );
+        std::fs::remove_dir_all(d1).unwrap();
+        std::fs::remove_dir_all(d2).unwrap();
+    }
+
+    #[test]
+    fn des_enveloppes_en_desordre_sont_admises_une_fois_leurs_predecesseurs_arrives() {
+        let (mut alice, d1) = journal_vierge();
+        alice.creer_entreprise("Mon entreprise", "Alice").unwrap();
+        let cle = alice.cle_entreprise().unwrap().unwrap();
+        let canal = alice
+            .emettre("canal.creation", json!({"client":"C"}))
+            .unwrap();
+        let jr = json!({"canal":canal,"jour":"2026-12-10",
+            "depart":{"heure":1_797_000_000_000_i64,"lieu":"atelier"},"retour":{"heure":1_797_000_600_000_i64,"lieu":"atelier"},
+            "trajet_aller_min":0,"trajet_retour_min":0,"pause_min":0});
+        alice.emettre("pointage.journee", jr).unwrap();
+        let envs: Vec<Vec<u8>> = alice
+            .a_deposer()
+            .unwrap()
+            .into_iter()
+            .map(|(_, e)| e)
+            .collect();
+        assert_eq!(envs.len(), 3);
+
+        let (mut bob, d2) = journal_vierge();
+        bob.adopter_cle(&cle).unwrap();
+        bob.attendre_entreprise(&alice.id_entreprise().unwrap().unwrap())
+            .unwrap();
+        for env in envs.iter().rev().take(2) {
+            assert_eq!(bob.recevoir_enveloppe(env).unwrap(), Reception::Refusee);
+        }
+        assert_eq!(bob.en_attente().unwrap(), 2);
+        assert_eq!(
+            bob.recevoir_enveloppe(&envs[0]).unwrap(),
+            Reception::Nouvelle
+        );
+        assert_eq!(bob.en_attente().unwrap(), 0);
+        assert_eq!(bob.verifier_tout().unwrap(), alice.verifier_tout().unwrap());
+        // Une enveloppe qui ne s'ouvre pas n'est pas mise en attente.
+        assert_eq!(
+            bob.recevoir_enveloppe(&[7; 60]).unwrap(),
+            Reception::Refusee
+        );
+        assert_eq!(bob.en_attente().unwrap(), 0);
+        std::fs::remove_dir_all(d1).unwrap();
+        std::fs::remove_dir_all(d2).unwrap();
+    }
+
+    #[test]
+    fn la_cle_est_en_ajout_seul() {
+        let (j, d) = journal_vierge();
+        assert!(j.cle_entreprise().unwrap().is_none());
+        j.adopter_cle(&[3; 32]).unwrap();
+        assert!(j.adopter_cle(&[4; 32]).is_err());
+        assert!(j.adopter_cle(&[3; 32]).is_ok());
+        assert!(j.db.execute("DELETE FROM cles", []).is_err());
+        j.marquer_depose("h").unwrap();
+        assert!(j.db.execute("UPDATE deposes SET hash='x'", []).is_err());
+        std::fs::remove_dir_all(d).unwrap();
     }
 }

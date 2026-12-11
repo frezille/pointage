@@ -23,8 +23,69 @@ class Synchro(
     private val dossier: File,
 ) {
 
-    /** Envoie les événements propres non confirmés, puis reçoit la suite. Sans nœud : rien, sans erreur. */
+    /**
+     * Synchronise avec le nœud et avec la boîte aux lettres, chacun s'il est configuré.
+     * Si les deux échouent, la première erreur remonte ; sans rien de configuré : rien, sans erreur.
+     */
     fun lancer() {
+        val erreurs = listOf(::viaNoeud, ::viaBoite).mapNotNull { runCatching(it).exceptionOrNull() }
+        erreurs.firstOrNull()?.let { throw it }
+    }
+
+    /** Dépose les événements pas encore déposés, puis lit la suite depuis le dernier rang. */
+    fun viaBoite() {
+        val adresse = prefs.getString("boite", null) ?: return
+        val id = appareil.idBoite() ?: return
+        val b = Boite(adresse, id, appareil.jetonBoite() ?: return)
+        // Les photos d'abord, pour qu'elles soient là quand l'événement arrive.
+        deposerPhotosBoite(b)
+        for (e in appareil.aDeposer()) {
+            b.deposer(e.octets)
+            appareil.marquerDepose(e.hash)
+        }
+        // Par pages : le serveur rend au plus 500 enveloppes à la fois.
+        while (true) {
+            val page = b.lire(prefs.getLong("rang_boite", 0))
+            if (page.isEmpty()) break
+            appareil.recevoirEnveloppes(page.map { it.second })
+            prefs.edit().putLong("rang_boite", page.maxOf { it.first }).apply()
+        }
+        telechargerPhotosBoite(b)
+    }
+
+    /** Dépose dans la boîte mes photos pas encore déposées (liste distincte de celle du nœud). */
+    private fun deposerPhotosBoite(b: Boite) {
+        val deposees = prefs.getStringSet("photos_boite", emptySet())!!.toMutableSet()
+        val moi = appareil.clePublique()
+        for (e in photos().filter { it.optString("auteur") == moi }) {
+            val hash = e.getJSONObject("corps").getString("fichier")
+            val f = File(dossier, hash)
+            if (hash in deposees || !f.exists()) continue
+            val sceller = appareil.fichierPourBoite(hash, f.readBytes())
+            b.deposerFichier(sceller.nom, sceller.enveloppe)
+            deposees.add(hash)
+            prefs.edit().putStringSet("photos_boite", deposees).apply()
+        }
+    }
+
+    /** Télécharge les photos référencées et absentes ; 404 ou fichier invalide : on réessaiera plus tard. */
+    private fun telechargerPhotosBoite(b: Boite) {
+        dossier.mkdirs()
+        for (e in photos()) {
+            val hash = e.getJSONObject("corps").optString("fichier")
+            val f = File(dossier, hash)
+            if (f.exists() || !Regex("[0-9a-f]{64}").matches(hash)) continue
+            val enveloppe = b.lireFichier(appareil.nomFichierBoite(hash)) ?: continue
+            // L'ouverture vérifie le chiffrement et le SHA-256 du clair.
+            val octets = runCatching { appareil.recevoirFichierBoite(hash, enveloppe) }.getOrNull() ?: continue
+            val tmp = File(dossier, "$hash.tmp")
+            tmp.writeBytes(octets)
+            tmp.renameTo(f)
+        }
+    }
+
+    /** Envoie les événements propres non confirmés au nœud, puis reçoit la suite. */
+    private fun viaNoeud() {
         val r = Reseau(prefs.getString("noeud", null) ?: return)
         val envoi = appareil.aEnvoyer()
         if (envoi.isNotEmpty()) {
@@ -112,10 +173,8 @@ class Synchro(
  * les écritures avec l'écran (busy_timeout dans le cœur).
  */
 class SynchroTravail(contexte: Context, params: WorkerParameters) : CoroutineWorker(contexte, params) {
-    override suspend fun doWork(): Result = runCatching {
-        val prefs = applicationContext.getSharedPreferences("pointage", Context.MODE_PRIVATE)
-        Synchro(Appareil.ouvrir(applicationContext.filesDir.path), prefs, dossierFichiers(applicationContext)).lancer()
-    }.fold({ Result.success() }, { Result.retry() })
+    override suspend fun doWork(): Result = runCatching { synchroniserEtNotifier(applicationContext) }
+        .fold({ Result.success() }, { Result.retry() })
 }
 
 /** Dossier des photos de l'appareil : filesDir/fichiers/<sha256>. */

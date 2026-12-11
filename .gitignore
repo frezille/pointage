@@ -6,6 +6,7 @@ donnees/
 *.sqlite
 *.sqlite-*
 noeud.cle
+vapid.cle
 
 # Environnements et secrets : jamais versionnés
 .env

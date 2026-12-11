@@ -2,6 +2,7 @@ package org.pointage.app
 
 import android.app.Application
 import android.content.Context
+import android.os.Build
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -9,6 +10,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -35,6 +38,8 @@ class Etat(app: Application) : AndroidViewModel(app) {
 
     var noeud by mutableStateOf(prefs.getString("noeud", null))
         private set
+    var boite by mutableStateOf(prefs.getString("boite", null))
+        private set
     var role by mutableStateOf(appareil.role())
         private set
     var entreprise by mutableStateOf(appareil.entreprise())
@@ -48,16 +53,42 @@ class Etat(app: Application) : AndroidViewModel(app) {
         private set
     var vue by mutableStateOf<Vue>(Vue.Chantiers)
 
+    /** Réveils : null tant qu'on ne sait pas, false s'il n'y a aucun distributeur UnifiedPush. */
+    var notifications by mutableStateOf<Arriere.Mode?>(null)
+
+    /** Interrupteur « Notifications en arrière-plan » (activé par défaut). */
+    var arrierePlan by mutableStateOf(prefs.getBoolean("arriere_plan", true))
+        private set
+
+    /** Vrai quand l'écran doit demander la permission d'afficher des notifications (Android 13+). */
+    var demandeNotifications by mutableStateOf(false)
+
     val moi: String = appareil.clePublique()
     val membre get() = role != null
+
+    /**
+     * Une seule synchro à la fois, qu'elle vienne du bouton ou de la boucle de premier plan.
+     * Déclaré avant init : init lance déjà une synchro.
+     */
+    private val verrou = Mutex()
 
     init {
         // Adhésion interrompue : la genèse attendue est gardée dans les réglages.
         prefs.getString("entreprise_attendue", null)?.let { appareil.attendreEntreprise(it) }
         recharger()
-        if (noeud != null) {
+        if (noeud != null || boite != null) {
             Synchro.planifier(app)
             synchroniser()
+        }
+        if (boite != null) activerNotifications()
+    }
+
+    /** Enregistre l'appareil auprès du distributeur et, une seule fois, demande la permission d'afficher. */
+    private fun activerNotifications() {
+        notifications = Arriere.appliquer(getApplication())
+        if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("notifications_demandees", false)) {
+            prefs.edit().putBoolean("notifications_demandees", true).apply()
+            demandeNotifications = true
         }
     }
 
@@ -90,8 +121,10 @@ class Etat(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) {
             val inv = lireInvitation(lien)
             val base = adresse.ifBlank { inv.noeud ?: "" }.trim()
-            require(base.isNotEmpty()) { "Adresse du nœud requise." }
+            require(base.isNotEmpty()) { "Adresse requise." }
             require(inv.code.isNotBlank()) { "Code d'invitation requis." }
+            inv.cle?.let { appareil.adopterCle(it) }
+            if (inv.boite) return@withContext rejoindreParBoite(inv, base, prenom)
             val r = Reseau(base)
             val id = inv.entreprise ?: JSONObject(r.get("/api/info")).optString("id_entreprise").ifEmpty { null }
             requireNotNull(id) { "Ce nœud n'a pas encore d'entreprise." }
@@ -106,7 +139,39 @@ class Etat(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun synchroniser() = lancer { withContext(Dispatchers.IO) { synchro.lancer() } }
+    /**
+     * Rejoindre sans nœud (ADR 0006) : la clé du lien ouvre la boîte, l'historique
+     * en vient, puis l'adhésion signée y est déposée.
+     */
+    private suspend fun rejoindreParBoite(inv: Invitation, base: String, prenom: String) {
+        val id = requireNotNull(inv.entreprise) { "Lien d'invitation incomplet." }
+        require(inv.cle != null) { "Ce lien ne contient pas la clé de l'entreprise." }
+        appareil.attendreEntreprise(id)
+        prefs.edit().putString("entreprise_attendue", id).putString("boite", base).apply()
+        synchro.viaBoite()
+        appareil.adherer(inv.code, prenom)
+        synchro.viaBoite()
+        prefs.edit().remove("entreprise_attendue").apply()
+        withContext(Dispatchers.Main) { boite = base; Synchro.planifier(getApplication()); activerNotifications() }
+    }
+
+    fun synchroniser() = lancer { withContext(Dispatchers.IO) { verrou.withLock { synchro.lancer() } } }
+
+    /**
+     * Synchro de premier plan, appelée en boucle par MainActivity : sans indicateur,
+     * et une erreur réseau passagère n'est pas affichée (le bouton ↻ la montre).
+     */
+    suspend fun synchroDiscrete() {
+        if (noeud == null && boite == null) return
+        if (!verrou.tryLock()) return
+        try {
+            withContext(Dispatchers.IO) { synchro.lancer() }
+            recharger()
+        } catch (_: Exception) {
+        } finally {
+            verrou.unlock()
+        }
+    }
 
     /** Mode autonome : l'entreprise naît sur cet appareil, sans nœud. */
     fun creer(entreprise: String, prenom: String) = lancer {
@@ -121,6 +186,26 @@ class Etat(app: Application) : AndroidViewModel(app) {
         if (noeud != null) {
             Synchro.planifier(getApplication())
             synchroniser()
+        }
+    }
+
+    /** Adresse de la boîte aux lettres (onglet Équipe) : enregistrée, puis première synchro. */
+    fun reglerArrierePlan(actif: Boolean) {
+        prefs.edit().putBoolean("arriere_plan", actif).apply()
+        arrierePlan = actif
+        notifications = Arriere.appliquer(getApplication())
+    }
+
+    fun reglerBoite(adresse: String) {
+        val base = adresse.trim().trimEnd('/')
+        prefs.edit().putString("boite", base.ifEmpty { null }).apply()
+        boite = base.ifEmpty { null }
+        if (boite != null) {
+            Synchro.planifier(getApplication())
+            synchroniser()
+            activerNotifications()
+        } else {
+            notifications = Arriere.appliquer(getApplication())
         }
     }
 
@@ -158,12 +243,15 @@ class Etat(app: Application) : AndroidViewModel(app) {
      * ne circule que dans le lien, valable 72 h.
      */
     fun inviter(role: String, lien: (String) -> Unit) {
-        val base = noeud
+        // Sans nœud, l'hôte du lien est la boîte (b=1). La clé n'est que dans le fragment (#).
+        val base = noeud ?: boite
         if (base == null) {
-            message = "Invitation impossible : configure d'abord le nœud."
+            message = "Invitation impossible : configure d'abord le nœud ou la boîte."
             return
         }
-        inviterAvec(role) { code, id -> lien("$base/#rejoindre=$code&e=$id&v=2") }
+        val cle = appareil.cleEntreprise()?.let { "&k=${cleEnBase64(it)}" } ?: ""
+        val genre = if (noeud == null) "&b=1" else ""
+        inviterAvec(role) { code, id -> lien("$base/#rejoindre=$code&e=$id$cle$genre&v=2") }
     }
 
     /** Invitation « noeud » : seul le code est utile, il va dans POINTAGE_INVITATION du nœud. */

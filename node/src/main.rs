@@ -20,6 +20,9 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 use tokio::sync::Mutex;
 use tower_http::services::ServeDir;
 
+mod boite;
+mod reveil;
+
 type Etat = Arc<Mutex<Journal>>;
 
 /// Empreinte des fichiers de l'appli servis, calculée au démarrage. L'appli
@@ -84,6 +87,10 @@ async fn main() {
     let args: Vec<String> = std::env::args().collect();
     let donnees = PathBuf::from(arg(&args, "--donnees").unwrap_or_else(|| "./donnees".into()));
     std::fs::create_dir_all(&donnees).expect("création du dossier de données");
+    // Boîte aux lettres (ADR 0006) : ni journal ni clé de nœud, juste des octets chiffrés.
+    if args.iter().any(|a| a == "serve") && args.iter().any(|a| a == "--boite") {
+        return servir_boite(&donnees, arg(&args, "--adresse")).await;
+    }
     let j = Journal::ouvrir(&donnees).expect("ouverture du journal");
 
     let commande = args
@@ -143,11 +150,39 @@ async fn main() {
                 "Usage : pointage-noeud [--donnees DIR] <commande>\n\
                  \x20 verifier                              revérifie tout le journal\n\
                  \x20 sauvegarde --vers DIR                 copie cohérente du journal + clé du nœud\n\
-                 \x20 serve [--adresse 127.0.0.1:8080] [--web ./web]"
+                 \x20 serve [--adresse 127.0.0.1:8080] [--web ./web]\n\
+                 \x20 serve --boite [--adresse 127.0.0.1:8080]  boîte aux lettres chiffrée seule"
             );
             std::process::exit(2);
         }
     }
+}
+
+async fn servir_boite(donnees: &std::path::Path, adresse: Option<String>) {
+    let adresse = adresse.unwrap_or_else(|| "127.0.0.1:8080".into());
+    // POINTAGE_BOITE_MAX_MO : plafond de la base (1024 Mo par défaut).
+    let plafond = std::env::var("POINTAGE_BOITE_MAX_MO")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map_or(pointage_core::boite::PLAFOND_DEFAUT, |mo| mo * 1024 * 1024);
+    let b = pointage_core::boite::Boite::ouvrir(&donnees.join("boite.sqlite"))
+        .expect("ouverture de la boîte")
+        .avec_plafond(plafond);
+    // Clé VAPID créée au premier démarrage ; POINTAGE_VAPID_SUB : contact du
+    // serveur, transmis au distributeur de notifications.
+    let cle = reveil::charger_cle(donnees).expect("clé VAPID");
+    let sub = std::env::var("POINTAGE_VAPID_SUB")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or_else(|| "mailto:admin@exemple.fr".into());
+    let reveil = std::sync::Arc::new(reveil::Reveil::nouveau(cle, sub));
+    let app = boite::routes(std::sync::Arc::new(b), reveil).layer(middleware::from_fn(journaliser));
+    let l = tokio::net::TcpListener::bind(&adresse).await.expect("bind");
+    log(format_args!(
+        "boîte aux lettres en écoute sur http://{adresse}, plafond {} Mo",
+        plafond / 1024 / 1024
+    ));
+    axum::serve(l, app).await.unwrap();
 }
 
 // ---------- logs de diagnostic ----------

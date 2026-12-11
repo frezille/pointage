@@ -1,0 +1,48 @@
+# Boîte aux lettres chiffrée
+
+Référence de l'ADR 0006. La boîte relaie des enveloppes qu'elle ne peut pas lire ; les téléphones vérifient tout à la réception.
+
+## Clé, identifiant, jeton
+
+- Clé d'entreprise : 32 octets aléatoires, créés par `creer_entreprise` sur l'appareil, rangés dans la table SQLite `cles(epoque, cle)` (ajout seul, époque 0). Jamais dans le journal d'événements ni sur un serveur. Elle voyage dans le lien d'invitation, dans le fragment (`#...&k=<base64url sans padding>`), que le client HTTP n'envoie jamais.
+- Identifiant de boîte = hex(SHA-256("pointage-boite-v1" || clé)).
+- Jeton = hex(SHA-256("pointage-jeton-v1" || clé)), en-tête `x-pointage-jeton`. La boîte ne stocke que le SHA-256 du jeton : le premier dépôt le fixe, les suivants (et toute lecture) doivent le présenter. Comparaison en temps constant.
+
+## Enveloppe
+
+`version(1)=1 | époque(4, grand-boutiste) | nonce(24) | chiffré` ; XChaCha20-Poly1305, données associées = identifiant de boîte (ASCII). Le clair est le JSON `{"charge":"...","sig":"..."}` de l'événement signé, format inchangé.
+
+## Routes (`serve --boite`)
+
+- `POST /boite/{id}` : corps brut (enveloppe, 6 Mo au plus). Réponse `{"rang": N}`.
+- `GET /boite/{id}?depuis=N` : `{"enveloppes":[{"rang":N,"enveloppe":"<hex>"}]}`, 500 au plus (et environ 8 Mo) par réponse, par rang croissant. Une boîte inconnue donne une liste vide.
+- `GET /boite/{id}/attendre?depuis=N` (jeton requis) : `{"rang": N}`. Si le dernier rang de la boîte dépasse `depuis`, réponse immédiate ; sinon la requête reste ouverte jusqu'au prochain dépôt dans cette boîte ou 50 s, puis rend le rang courant (inchangé si le délai est écoulé). Au plus 200 attentes simultanées au total (429 au-delà). État en mémoire par boîte (`Notify`), retiré quand plus personne n'attend. C'est le mode de notification par défaut de l'appli (service de premier plan) ; les réveils UnifiedPush ci-dessous sont une option.
+- `PUT /boite/{id}/fichiers/{nom}` : corps brut (enveloppe d'un fichier, 5 Mo + 1 Ko au plus), même jeton. Idempotent (un nom déjà présent n'est ni réécrit ni recompté). `{"ok":true}`.
+- `GET /boite/{id}/fichiers/{nom}` : l'enveloppe brute, ou 404 tant que le fichier n'est pas déposé (le téléphone réessaie plus tard).
+- `nom` : 64 hexadécimaux minuscules, validés avant tout accès au stockage.
+- Erreurs : 400 (identifiant ou enveloppe invalide), 401 (jeton manquant ou refusé), 500. Message sobre `{"erreur":"..."}`.
+- `id` : 64 caractères hexadécimaux minuscules.
+- Stockage : `<donnees>/boite.sqlite` (tables `enveloppes` et `fichiers`, comptées ensemble dans le plafond POINTAGE_BOITE_MAX_MO, refus 507), en ajout seul (triggers contre UPDATE et DELETE). Ni journal, ni `noeud.cle`.
+
+## Réveils (UnifiedPush, option)
+
+Utilisés seulement par un téléphone où un distributeur UnifiedPush est déjà installé ; sans lui, l'appli passe par `attendre`.
+
+Après chaque dépôt d'enveloppe réussi, la boîte réveille les téléphones abonnés pour qu'ils synchronisent. Le message ne porte aucun contenu utile (le texte « 1 »), chiffré comme l'exige UnifiedPush (RFC 8291, `aes128gcm`) et signé VAPID (RFC 8292) ; le téléphone lance sa synchro puis affiche lui-même une notification locale.
+
+- Clé VAPID : créée au premier démarrage de `serve --boite`, rangée dans `<donnees>/vapid.cle` (droits 0600, secret, jamais versionné). `GET /boite/vapid` (publique) rend `{"cle":"<base64url>"}`, la clé publique (65 octets non compressés) que le téléphone donne à son distributeur. Contact VAPID (`sub`) : POINTAGE_VAPID_SUB, `mailto:admin@exemple.fr` par défaut.
+- `POST /boite/{id}/abonnements` (en-tête `x-pointage-jeton`) : corps JSON `{"endpoint","p256dh","auth"}` (clés en base64url, fournies par le connecteur). 400 si la destination est refusée ou les clés invalides, 401 si le jeton est refusé, 429 au-delà de 50 abonnements actifs par boîte.
+- Destination acceptée : `https://` seulement, 512 caractères au plus, sans identifiants (`@`), hôte ni adresse privée, loopback, lien local, CGNAT ou multicast (v4 et v6, y compris v4 mappée), ni nom local (`localhost`, `.local`, `.internal`, nom sans point), ni IPv4 écrite en décimal ou hexadécimal. Anti-SSRF : le nœud n'envoie jamais ailleurs. Limite connue : un nom de domaine public dont le DNS pointe vers une adresse privée n'est pas détecté. L'envoi ne suit aucune redirection.
+- Stockage : tables `abonnements` et `abonnements_retires`, en ajout seul. Un abonnement actif = la ligne la plus récente d'un endpoint, tant qu'aucune ligne de retrait ne la cite. Réabonner le même endpoint ajoute une ligne (les nouvelles clés font foi) ; un abonnement identique n'ajoute rien.
+- Envoi : tâche de fond (`spawn_blocking`, ureq), au plus un réveil par boîte toutes les 5 s (un dépôt pendant l'attente est couvert par le réveil prévu), TTL 86400, `Urgency: high`, délai de 10 s. Une réponse 404 ou 410 retire l'abonnement. Le journal ne montre que l'hôte du endpoint, jamais l'adresse complète.
+
+## Fichiers (photos)
+
+- Nom dans la boîte = hex(SHA-256("pointage-fichier-v1" || clé || hash_clair)) : sans la clé, le serveur ne relie pas le fichier à son empreinte en clair.
+- Enveloppe de même format que les événements ; le clair est le fichier brut ; données associées = identifiant de boîte || hash_clair (ASCII).
+- À l'ouverture, SHA-256(clair) doit valoir hash_clair, sinon refus.
+- L'appareil dépose ses photos avant les enveloppes d'événements (liste `photos_boite`, distincte de celle du nœud) et télécharge après réception celles qui manquent.
+
+## Côté appareil
+
+`a_deposer` (événements locaux absents de la table `deposes`), `marquer_depose`, `recevoir_enveloppe` (ouvre, puis admission normale : signature, chaîne, rôle). Une enveloppe qui s'ouvre mais n'est pas admissible (elle devance son prédécesseur ou son canal) est rangée dans la table `en_attente` (ajout seul ; en attente = absente du journal) et réessayée après chaque réception réussie et chaque lot, tant qu'une passe ; une enveloppe qui ne s'ouvre pas est seulement comptée ; l'onglet Équipe affiche « N en attente ». ce qui vient de la boîte est marqué déposé. Limites connues : pas de quota par boîte ; la rotation de clé (époque suivante) n'est pas encore implémentée.

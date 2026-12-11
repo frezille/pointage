@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Switch
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.google.zxing.BarcodeFormat
 import com.journeyapps.barcodescanner.BarcodeEncoder
+import org.pointage.app.Arriere
 import org.pointage.app.Etat
 
 /** Les membres de l'entreprise ; le responsable y invite de nouveaux appareils. */
@@ -54,7 +56,25 @@ fun Equipe(etat: Etat) {
                     Text("Inviter")
                 }
                 SectionNoeud(etat)
+                SectionBoite(etat)
             }
+            if (etat.boite != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text("Notifications en arrière-plan")
+                        val etatNotif = when (etat.notifications) {
+                            Arriere.Mode.DIRECT -> "directes"
+                            Arriere.Mode.UNIFIEDPUSH -> "UnifiedPush"
+                            else -> "coupées"
+                        }
+                        Text("Notifications : $etatNotif", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(etat.arrierePlan, { etat.reglerArrierePlan(it) })
+                }
+            }
+            val attente = etat.appareil.enAttente().toInt()
+            if (attente > 0) Text("$attente en attente", style = MaterialTheme.typography.bodySmall)
             LazyColumn {
                 items(membres, key = { it.cle }) { m ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -67,6 +87,22 @@ fun Equipe(etat: Etat) {
         }
     }
     if (invitation) DialogueInvitation(etat, lien, { lien = it }) { invitation = false; lien = null }
+}
+
+/** Boîte aux lettres chiffrée (ADR 0006) : synchro sans nœud, le serveur ne lit rien. */
+@Composable
+private fun SectionBoite(etat: Etat) {
+    var adresse by remember { mutableStateOf(etat.boite ?: "") }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Boîte aux lettres")
+        OutlinedTextField(
+            adresse, { adresse = it }, Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text("Adresse de la boîte") }, placeholder = { Text("https://exemple.fr") },
+        )
+        OutlinedButton({ etat.reglerBoite(adresse) }, Modifier.fillMaxWidth(), enabled = !etat.occupe) {
+            Text("Enregistrer")
+        }
+    }
 }
 
 /** Relier un nœud : son code d'invitation (POINTAGE_INVITATION) et son adresse. */
@@ -110,7 +146,7 @@ private fun DialogueInvitation(etat: Etat, lien: String?, recu: (String) -> Unit
                         }
                     }
                 } else {
-                    Text("Pour ${prenom.trim()}, valable 72 h.")
+                    Text("${prenom.trim()}, $role, valable 72 h.")
                     Text(lien.substringAfter("rejoindre=").substringBefore('&'))
                     val qr = remember(lien) {
                         BarcodeEncoder().encodeBitmap(lien, BarcodeFormat.QR_CODE, 600, 600).asImageBitmap()

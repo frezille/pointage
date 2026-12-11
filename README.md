@@ -65,6 +65,12 @@ Une fois l'appareil inscrit, « Ajouter à l'écran d'accueil » installe l'appl
 
 **Proxy d'authentification devant le nœud** : quand sa session expire, l'appli affiche « Session expirée : recharge la page ». Le pointage continue hors ligne en attendant.
 
+### Boîte aux lettres (sans nœud)
+
+`pointage-noeud --donnees /donnees serve --boite --adresse 127.0.0.1:8080` lance seulement la boîte aux lettres : elle stocke des enveloppes chiffrées (`/donnees/boite.sqlite`) qu'elle ne peut pas lire, sans journal ni clé de nœud. Comme le nœud, elle s'expose derrière un proxy ou un tunnel HTTPS choisi par l'installateur, et l'appli y accède par une adresse du type `https://exemple.fr`. Dans l'appli : onglet Équipe, « Boîte aux lettres ». Le lien d'invitation porte la clé de l'entreprise dans son fragment (`#`), qui n'est jamais envoyé au serveur. Format et routes : `docs/boite.md`.
+
+Notifications : rien à installer. Par défaut, l'appli garde une connexion ouverte avec la boîte (service Android « Pointage : à l'écoute », sans Google ni appli tierce) et notifie dès qu'un dépôt arrive ; l'onglet Équipe affiche « Notifications : directes » et un interrupteur « Notifications en arrière-plan ». Option : si un distributeur UnifiedPush est déjà installé sur le téléphone, l'appli l'utilise seule (« Notifications : UnifiedPush »). Dans ce cas la boîte crée sa clé VAPID au premier démarrage (`vapid.cle` dans le dossier des données, à sauvegarder comme un secret) et envoie des réveils vides et chiffrés ; elle doit pouvoir joindre le serveur du distributeur en HTTPS. `POINTAGE_VAPID_SUB` fixe le contact transmis (`mailto:admin@exemple.fr` par défaut). Derrière un proxy, la requête d'attente dure jusqu'à 50 s : le délai de lecture du proxy doit dépasser 60 s.
+
 ### Variante VPS sans Docker
 
 `deploiement/Caddyfile` et `deploiement/pointage-noeud.service` servent au cas d'un VPS avec Caddy et systemd : `cargo build --release -p pointage-noeud` à la racine du dépôt, puis lancer `target/release/pointage-noeud` avec `--donnees /var/lib/pointage serve --web ./web`.

@@ -3,7 +3,21 @@
 ## Non publié
 
 ### Décisions
+- Correctifs : plantage de l'appli au démarrage (ViewModel créé dans un snapshot Compose en lecture seule), erreur « Mutex.lock » sur l'écran Chantiers (verrou initialisé après la première synchro), notifications de messages en bandeau avec son et vibration, l'appui sur une notification ouvre le fil du chantier.
+- Appli : synchro automatique quand l'appli est visible (10 s sur un fil ouvert, 30 s ailleurs, et au retour au premier plan) ; l'invitation affiche le rôle choisi.
+- Boîte : plafond de stockage de 1 Gio, réglable par POINTAGE_BOITE_MAX_MO, avec un refus 507 au-delà.
 - ADR 0006 (accepté) : synchronisation sans nœud par une boîte aux lettres qui ne stocke que des événements chiffrés par une clé de l'entreprise.
+
+### Ajouté (notifications directes)
+- Boîte : `GET /boite/{id}/attendre?depuis=N` (attente longue, 50 s, 200 attentes au plus, 429 au-delà). Appli Android : service de premier plan `ServiceAttente` (remoteMessaging) qui l'écoute, synchronise et notifie, relancé au démarrage du téléphone ; interrupteur « Notifications en arrière-plan » dans Équipe. UnifiedPush devient une option, utilisée seulement si un distributeur est déjà installé ; plus de mention de ntfy dans l'appli. Aucune dépendance ajoutée.
+
+### Ajouté (réveils UnifiedPush)
+- Boîte : réveil des téléphones à chaque dépôt par UnifiedPush (ntfy), message vide chiffré (RFC 8291) et signé VAPID : `GET /boite/vapid`, `POST /boite/{id}/abonnements` (https seul, anti-SSRF, 50 abonnements par boîte), clé `vapid.cle`, POINTAGE_VAPID_SUB, regroupement à un réveil par 5 s, retrait des abonnements sur 404/410. Appli Android : enregistrement auprès du distributeur, abonnement à la boîte, synchro au réveil puis notification locale (jamais pour mes propres événements), permission POST_NOTIFICATIONS ; le WorkManager de 15 min reste en filet.
+- Dépendances accordées : `org.unifiedpush.android:connector` 3.3.6 (Android), `web-push-native` 0.6.0 et `ureq` 3.6.0 avec rustls (nœud ; transitives notables : jwt-simple, p256, ece-native, aws-lc-rs, rustls). Pas d'OpenSSL.
+
+### Ajouté (ADR 0006)
+- Boîte : les photos (`message.photo`) passent par la boîte, chiffrées avec la clé d'entreprise (`PUT/GET /boite/{id}/fichiers/{nom}`, nom = SHA-256 dérivé de la clé, plafond et refus 507 communs avec les enveloppes), synchro Android et Worker.
+- Boîte aux lettres chiffrée : enveloppes XChaCha20-Poly1305 (crate `chacha20poly1305` 0.11), clé d'entreprise créée sur l'appareil et transmise dans le lien d'invitation (fragment `k`), `serve --boite` du nœud (`POST/GET /boite/{id}`, stockage `boite.sqlite` en ajout seul), synchro Android par boîte (dépôt, lecture, rejoindre sans nœud), pont UniFFI. Format et routes : docs/boite.md.
 
 ### Ajouté (ADR 0005)
 - Appli Android : mode autonome (création de l'entreprise sur le téléphone, `Appareil.creer_entreprise`), section Nœud dans Équipe (invitation rôle nœud, adresse, synchro), scan et affichage de QR (zxing-android-embedded 4.3.0, sans Google Play), synchro périodique en arrière-plan (WorkManager 2.12.0). `busy_timeout` SQLite de 5 s dans le cœur.
