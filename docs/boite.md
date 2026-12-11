@@ -16,6 +16,7 @@ Référence de l'ADR 0006. La boîte relaie des enveloppes qu'elle ne peut pas l
 
 - `POST /boite/{id}` : corps brut (enveloppe, 6 Mo au plus). Réponse `{"rang": N}`.
 - `GET /boite/{id}?depuis=N` : `{"enveloppes":[{"rang":N,"enveloppe":"<hex>"}]}`, 500 au plus (et environ 8 Mo) par réponse, par rang croissant. Une boîte inconnue donne une liste vide.
+- `GET /boite/{id}/attendre?depuis=N` (jeton requis) : `{"rang": N}`. Si le dernier rang de la boîte dépasse `depuis`, réponse immédiate ; sinon la requête reste ouverte jusqu'au prochain dépôt dans cette boîte ou 50 s, puis rend le rang courant (inchangé si le délai est écoulé). Au plus 200 attentes simultanées au total (429 au-delà). État en mémoire par boîte (`Notify`), retiré quand plus personne n'attend. C'est le mode de notification par défaut de l'appli (service de premier plan) ; les réveils UnifiedPush ci-dessous sont une option.
 - `PUT /boite/{id}/fichiers/{nom}` : corps brut (enveloppe d'un fichier, 5 Mo + 1 Ko au plus), même jeton. Idempotent (un nom déjà présent n'est ni réécrit ni recompté). `{"ok":true}`.
 - `GET /boite/{id}/fichiers/{nom}` : l'enveloppe brute, ou 404 tant que le fichier n'est pas déposé (le téléphone réessaie plus tard).
 - `nom` : 64 hexadécimaux minuscules, validés avant tout accès au stockage.
@@ -23,7 +24,9 @@ Référence de l'ADR 0006. La boîte relaie des enveloppes qu'elle ne peut pas l
 - `id` : 64 caractères hexadécimaux minuscules.
 - Stockage : `<donnees>/boite.sqlite` (tables `enveloppes` et `fichiers`, comptées ensemble dans le plafond POINTAGE_BOITE_MAX_MO, refus 507), en ajout seul (triggers contre UPDATE et DELETE). Ni journal, ni `noeud.cle`.
 
-## Réveils (UnifiedPush)
+## Réveils (UnifiedPush, option)
+
+Utilisés seulement par un téléphone où un distributeur UnifiedPush est déjà installé ; sans lui, l'appli passe par `attendre`.
 
 Après chaque dépôt d'enveloppe réussi, la boîte réveille les téléphones abonnés pour qu'ils synchronisent. Le message ne porte aucun contenu utile (le texte « 1 »), chiffré comme l'exige UnifiedPush (RFC 8291, `aes128gcm`) et signé VAPID (RFC 8292) ; le téléphone lance sa synchro puis affiche lui-même une notification locale.
 

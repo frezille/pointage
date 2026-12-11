@@ -465,6 +465,20 @@ impl Boite {
         Ok(())
     }
 
+    /// Dernier rang de la boîte (0 si vide ou inconnue), après contrôle du jeton.
+    pub fn dernier_rang(&self, id: &str, jeton: &str) -> Result<i64, ErreurBoite> {
+        let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        if !Self::controler(&db, id, jeton, false)? {
+            return Ok(0);
+        }
+        let r: Option<i64> = db.query_row(
+            "SELECT MAX(rang) FROM enveloppes WHERE boite=?1",
+            [id],
+            |r| r.get(0),
+        )?;
+        Ok(r.unwrap_or(0))
+    }
+
     /// Enveloppes de la boîte au-delà du rang `depuis`, avec leur rang.
     /// Une boîte inconnue est vide : un identifiant ne se devine pas.
     pub fn lire(

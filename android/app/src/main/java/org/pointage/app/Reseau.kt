@@ -5,7 +5,7 @@ import java.net.HttpURLConnection
 import java.net.URI
 
 /** Accès HTTP au nœud, avec le client intégré d'Android (pas de bibliothèque). */
-class Reseau(adresse: String) {
+class Reseau(adresse: String, private val lectureMs: Int = 60_000) {
     private val base = adresse.trim().trimEnd('/')
 
     fun get(chemin: String, entetes: Map<String, String> = emptyMap()): String =
@@ -35,7 +35,7 @@ class Reseau(adresse: String) {
         try {
             c.requestMethod = methode
             c.connectTimeout = 10_000
-            c.readTimeout = 60_000
+            c.readTimeout = lectureMs
             // Une redirection vient d'un proxy d'authentification devant le nœud :
             // l'appli ne peut pas s'y connecter comme un navigateur.
             c.instanceFollowRedirects = false
@@ -92,6 +92,7 @@ fun lireInvitation(texte: String): Invitation {
 /** Client de la boîte aux lettres (ADR 0006) : dépôt et lecture d'enveloppes chiffrées. */
 class Boite(adresse: String, private val id: String, private val jeton: String) {
     private val r = Reseau(adresse)
+    private val rLongue = Reseau(adresse, 70_000)
     private val entetes get() = mapOf("x-pointage-jeton" to jeton)
 
     fun deposer(octets: ByteArray) {
@@ -106,6 +107,10 @@ class Boite(adresse: String, private val id: String, private val jeton: String) 
             e.getLong("rang") to e.getString("enveloppe").chunked(2).map { h -> h.toInt(16).toByte() }.toByteArray()
         }
     }
+
+    /** Attente longue : rend le dernier rang dès qu'il dépasse `depuis`, ou inchangé après 50 s au plus. */
+    fun attendre(depuis: Long): Long =
+        org.json.JSONObject(rLongue.get("/boite/$id/attendre?depuis=$depuis", entetes)).getLong("rang")
 
     /** Clé publique VAPID de la boîte (base64url), route publique. */
     fun cleVapid(): String = org.json.JSONObject(r.get("/boite/vapid")).getString("cle")

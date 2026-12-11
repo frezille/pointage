@@ -54,7 +54,10 @@ class Etat(app: Application) : AndroidViewModel(app) {
     var vue by mutableStateOf<Vue>(Vue.Chantiers)
 
     /** Réveils : null tant qu'on ne sait pas, false s'il n'y a aucun distributeur UnifiedPush. */
-    var notifications by mutableStateOf<Boolean?>(null)
+    var notifications by mutableStateOf<Arriere.Mode?>(null)
+
+    /** Interrupteur « Notifications en arrière-plan » (activé par défaut). */
+    var arrierePlan by mutableStateOf(prefs.getBoolean("arriere_plan", true))
         private set
 
     /** Vrai quand l'écran doit demander la permission d'afficher des notifications (Android 13+). */
@@ -76,9 +79,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
 
     /** Enregistre l'appareil auprès du distributeur et, une seule fois, demande la permission d'afficher. */
     private fun activerNotifications() {
-        Reveil.activer(getApplication()) { disponible ->
-            viewModelScope.launch(Dispatchers.Main) { notifications = disponible }
-        }
+        notifications = Arriere.appliquer(getApplication())
         if (Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("notifications_demandees", false)) {
             prefs.edit().putBoolean("notifications_demandees", true).apply()
             demandeNotifications = true
@@ -186,6 +187,12 @@ class Etat(app: Application) : AndroidViewModel(app) {
     }
 
     /** Adresse de la boîte aux lettres (onglet Équipe) : enregistrée, puis première synchro. */
+    fun reglerArrierePlan(actif: Boolean) {
+        prefs.edit().putBoolean("arriere_plan", actif).apply()
+        arrierePlan = actif
+        notifications = Arriere.appliquer(getApplication())
+    }
+
     fun reglerBoite(adresse: String) {
         val base = adresse.trim().trimEnd('/')
         prefs.edit().putString("boite", base.ifEmpty { null }).apply()
@@ -194,6 +201,8 @@ class Etat(app: Application) : AndroidViewModel(app) {
             Synchro.planifier(getApplication())
             synchroniser()
             activerNotifications()
+        } else {
+            notifications = Arriere.appliquer(getApplication())
         }
     }
 

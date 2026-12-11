@@ -16,13 +16,17 @@ import org.unifiedpush.android.connector.data.PushMessage
 import uniffi.pointage_ffi.Appareil
 
 /**
- * Réveil par UnifiedPush (distributeur ntfy). Le message reçu ne contient rien
+ * Réveil par UnifiedPush, utilisé seulement si un distributeur est déjà installé. Le message reçu ne contient rien
  * d'utile : il sert seulement à lancer la synchro, puis le téléphone décide
  * lui-même de ce qu'il affiche.
  */
 object Reveil {
     private const val INSTANCE = "default"
     private const val TACHE = "reveil"
+
+    /** Vrai si un distributeur UnifiedPush est déjà installé sur le téléphone. */
+    fun distributeurPresent(contexte: Context): Boolean =
+        runCatching { UnifiedPush.getDistributors(contexte).isNotEmpty() }.getOrDefault(false)
 
     /**
      * Récupère la clé VAPID de la boîte puis s'enregistre auprès du distributeur.

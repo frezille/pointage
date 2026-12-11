@@ -17,9 +17,76 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
 
+/// Attente longue : au plus ce temps, puis le téléphone repose la question.
+const DELAI_ATTENTE: std::time::Duration = std::time::Duration::from_secs(50);
+/// Attentes simultanées, toutes boîtes confondues (au-delà : 429).
+const ATTENTES_MAX: usize = 200;
+
+/// Requêtes en attente, par boîte : (réveil, nombre d'attentes). L'entrée
+/// disparaît quand plus personne n'attend, la table ne grossit donc pas.
+#[derive(Default)]
+struct Attentes {
+    salles: std::sync::Mutex<std::collections::HashMap<String, (Arc<tokio::sync::Notify>, usize)>>,
+}
+
+impl Attentes {
+    fn salles(
+        &self,
+    ) -> std::sync::MutexGuard<
+        '_,
+        std::collections::HashMap<String, (Arc<tokio::sync::Notify>, usize)>,
+    > {
+        self.salles.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Prend une place d'attente ; None si la limite globale est atteinte.
+    fn entrer(&self, id: &str) -> Option<Place<'_>> {
+        let mut s = self.salles();
+        if s.values().map(|v| v.1).sum::<usize>() >= ATTENTES_MAX {
+            return None;
+        }
+        let v = s
+            .entry(id.to_string())
+            .or_insert_with(|| (Arc::new(tokio::sync::Notify::new()), 0));
+        v.1 += 1;
+        Some(Place {
+            attentes: self,
+            id: id.to_string(),
+            notify: Arc::clone(&v.0),
+        })
+    }
+
+    fn reveiller(&self, id: &str) {
+        if let Some(v) = self.salles().get(id) {
+            v.0.notify_waiters();
+        }
+    }
+}
+
+/// Une place d'attente ; la rendre (Drop) retire l'entrée quand elle est vide.
+struct Place<'a> {
+    attentes: &'a Attentes,
+    id: String,
+    notify: Arc<tokio::sync::Notify>,
+}
+
+impl Drop for Place<'_> {
+    fn drop(&mut self) {
+        let mut s = self.attentes.salles();
+        if let Some(v) = s.get_mut(&self.id) {
+            v.1 -= 1;
+            if v.1 == 0 {
+                s.remove(&self.id);
+            }
+        }
+    }
+}
+
 struct Contexte {
     boite: Arc<Boite>,
     reveil: Arc<Reveil>,
+    attentes: Attentes,
+    delai: std::time::Duration,
 }
 
 type Etat = Arc<Contexte>;
@@ -62,7 +129,38 @@ async fn deposer(
     let rang = e.boite.deposer(&id, jeton(&h)?, &corps)?;
     // Après le dépôt seulement : le téléphone réveillé doit trouver l'enveloppe.
     e.reveil.signaler(&e.boite, &id);
+    e.attentes.reveiller(&id);
     Ok(Json(json!({ "rang": rang })))
+}
+
+/// Rend le dernier rang tout de suite s'il dépasse `depuis`, sinon attend le
+/// prochain dépôt (ou la fin du délai) et rend le rang alors connu.
+async fn attendre(
+    State(e): State<Etat>,
+    Path(id): Path<String>,
+    h: HeaderMap,
+    Query(q): Query<Depuis>,
+) -> Result<Json<Value>, Erreur> {
+    let jeton = jeton(&h)?;
+    let depuis = q.depuis.unwrap_or(0);
+    let rang = e.boite.dernier_rang(&id, jeton)?;
+    if rang > depuis {
+        return Ok(Json(json!({ "rang": rang })));
+    }
+    let place = e
+        .attentes
+        .entrer(&id)
+        .ok_or(Erreur(StatusCode::TOO_MANY_REQUESTS, "trop d'attentes"))?;
+    // S'abonner avant de relire le rang : un dépôt entre les deux n'est pas perdu.
+    let reveil = place.notify.notified();
+    tokio::pin!(reveil);
+    reveil.as_mut().enable();
+    let rang = e.boite.dernier_rang(&id, jeton)?;
+    if rang > depuis {
+        return Ok(Json(json!({ "rang": rang })));
+    }
+    let _ = tokio::time::timeout(e.delai, reveil).await;
+    Ok(Json(json!({ "rang": e.boite.dernier_rang(&id, jeton)? })))
 }
 
 #[derive(Deserialize)]
@@ -143,16 +241,26 @@ async fn abonner(
 }
 
 pub fn routes(boite: Arc<Boite>, reveil: Arc<Reveil>) -> Router {
+    routes_avec_delai(boite, reveil, DELAI_ATTENTE)
+}
+
+fn routes_avec_delai(boite: Arc<Boite>, reveil: Arc<Reveil>, delai: std::time::Duration) -> Router {
     Router::new()
         .route("/boite/vapid", get(vapid))
         .route("/boite/{id}", get(lire).post(deposer))
+        .route("/boite/{id}/attendre", get(attendre))
         .route("/boite/{id}/abonnements", post(abonner))
         .route(
             "/boite/{id}/fichiers/{nom}",
             get(lire_fichier).put(deposer_fichier),
         )
         .layer(DefaultBodyLimit::max(ENVELOPPE_MAX))
-        .with_state(Arc::new(Contexte { boite, reveil }))
+        .with_state(Arc::new(Contexte {
+            boite,
+            reveil,
+            attentes: Attentes::default(),
+            delai,
+        }))
 }
 
 #[cfg(test)]
@@ -179,6 +287,10 @@ mod tests {
     }
 
     async fn app_complete() -> (String, std::path::PathBuf, Arc<Boite>) {
+        app_delai(DELAI_ATTENTE).await
+    }
+
+    async fn app_delai(delai: std::time::Duration) -> (String, std::path::PathBuf, Arc<Boite>) {
         let d = std::env::temp_dir().join(format!(
             "pointage-boite-http-{}-{}",
             std::process::id(),
@@ -186,7 +298,7 @@ mod tests {
         ));
         std::fs::create_dir_all(&d).unwrap();
         let boite = Arc::new(Boite::ouvrir(&d.join("boite.sqlite")).unwrap());
-        let routes = routes(Arc::clone(&boite), reveil_de_test());
+        let routes = routes_avec_delai(Arc::clone(&boite), reveil_de_test(), delai);
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let adresse = l.local_addr().unwrap().to_string();
         tokio::spawn(async move { axum::serve(l, routes).await.unwrap() });
@@ -255,6 +367,53 @@ mod tests {
             400
         );
         assert_eq!(appel(&app, "POST", &uri, &jt, b"x").await.0, 400);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[tokio::test]
+    async fn attendre_immediat_reveil_delai_et_jeton() {
+        let (app, d, boite) = app_delai(std::time::Duration::from_millis(300)).await;
+        let cle = [8u8; 32];
+        let (id, jt) = (id_boite(&cle), jeton_boite(&cle));
+        let env = sceller(&cle, 0, "c", "s").unwrap();
+        let rang = boite.deposer(&id, &jt, &env).unwrap();
+        let uri = format!("/boite/{id}/attendre");
+        // Nouveau rang : réponse tout de suite.
+        let (c, v) = appel(&app, "GET", &format!("{uri}?depuis=0"), &jt, b"").await;
+        assert_eq!((c, v["rang"].as_i64()), (200, Some(rang)));
+        // Délai écoulé : rang inchangé.
+        let (c, v) = appel(&app, "GET", &format!("{uri}?depuis={rang}"), &jt, b"").await;
+        assert_eq!((c, v["rang"].as_i64()), (200, Some(rang)));
+        // Mauvais jeton.
+        let mauvais = jeton_boite(&[9u8; 32]);
+        assert_eq!(
+            appel(&app, "GET", &format!("{uri}?depuis=0"), &mauvais, b"")
+                .await
+                .0,
+            401
+        );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[tokio::test]
+    async fn attendre_est_reveille_par_un_depot() {
+        let (app, d, _) = app_delai(std::time::Duration::from_secs(20)).await;
+        let cle = [7u8; 32];
+        let (id, jt) = (id_boite(&cle), jeton_boite(&cle));
+        let env = sceller(&cle, 0, "c", "s").unwrap();
+        let (a, u, j) = (
+            app.clone(),
+            format!("/boite/{id}/attendre?depuis=0"),
+            jt.clone(),
+        );
+        let attente = tokio::spawn(async move { appel(&a, "GET", &u, &j, b"").await });
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        let (_, v) = appel(&app, "POST", &format!("/boite/{id}"), &jt, &env).await;
+        let rang = v["rang"].as_i64().unwrap();
+        let debut = std::time::Instant::now();
+        let (c, v) = attente.await.unwrap();
+        assert_eq!((c, v["rang"].as_i64()), (200, Some(rang)));
+        assert!(debut.elapsed() < std::time::Duration::from_secs(5));
         std::fs::remove_dir_all(d).unwrap();
     }
 

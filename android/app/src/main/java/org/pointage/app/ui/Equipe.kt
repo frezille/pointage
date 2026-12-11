@@ -13,6 +13,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Switch
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +36,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.google.zxing.BarcodeFormat
 import com.journeyapps.barcodescanner.BarcodeEncoder
+import org.pointage.app.Arriere
 import org.pointage.app.Etat
 
 /** Les membres de l'entreprise ; le responsable y invite de nouveaux appareils. */
@@ -56,8 +58,20 @@ fun Equipe(etat: Etat) {
                 SectionNoeud(etat)
                 SectionBoite(etat)
             }
-            if (etat.boite != null && etat.notifications == false) {
-                Text("Notifications : installe ntfy", style = MaterialTheme.typography.bodySmall)
+            if (etat.boite != null) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text("Notifications en arrière-plan")
+                        val etatNotif = when (etat.notifications) {
+                            Arriere.Mode.DIRECT -> "directes"
+                            Arriere.Mode.UNIFIEDPUSH -> "UnifiedPush"
+                            else -> "coupées"
+                        }
+                        Text("Notifications : $etatNotif", style = MaterialTheme.typography.bodySmall)
+                    }
+                    Switch(etat.arrierePlan, { etat.reglerArrierePlan(it) })
+                }
             }
             val attente = etat.appareil.enAttente().toInt()
             if (attente > 0) Text("$attente en attente", style = MaterialTheme.typography.bodySmall)
