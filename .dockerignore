@@ -1,8 +1,9 @@
-# Seuls Cargo.*, core/, node/, web/ et deploiement/ servent au build.
+# Seuls Cargo.*, core/, node/, ffi/ (manifeste de l'espace), web/ et deploiement/ servent au build.
 **/target/
 .git/
 private/
 docs/
 tests/
+android/
 *.md
 .env

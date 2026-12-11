@@ -6,13 +6,14 @@
 
 use axum::{
     Json, Router,
-    extract::{Query, Request, State},
+    body::Bytes,
+    extract::{DefaultBodyLimit, Path, Query, Request, State},
     http::{HeaderMap, HeaderValue, StatusCode, header},
     middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
-use pointage_core::journal::{self, Journal, now_ms};
+use pointage_core::journal::{self, Journal, PHOTO_TAILLE_MAX, hash_valide, now_ms};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{path::PathBuf, sync::Arc, time::Instant};
@@ -27,6 +28,9 @@ static VERSION_APPLI: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// Code d'invitation « noeud » (POINTAGE_INVITATION) : un nœud vierge s'en sert
 /// pour rejoindre l'entreprise dont la genèse lui parvient avec cette invitation.
+/// Dossier des fichiers joints (<donnees>/fichiers), fixé au démarrage de `serve`.
+static DOSSIER_FICHIERS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
 static INVITATION_NOEUD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
 /// Hache noms et contenus de tous les fichiers du dossier, dans un ordre stable.
@@ -111,12 +115,21 @@ async fn main() {
             let version =
                 VERSION_APPLI.get_or_init(|| empreinte_dossier(std::path::Path::new(&web)));
             log(format_args!("version de l'appli : {version}"));
+            let fichiers = donnees.join("fichiers");
+            std::fs::create_dir_all(&fichiers).expect("création du dossier des fichiers");
+            let _ = DOSSIER_FICHIERS.set(fichiers);
             annoncer_rattachement(&j);
             let etat: Etat = Arc::new(Mutex::new(j));
             let app = Router::new()
                 .route("/api/info", get(info))
                 .route("/api/qr", post(qr))
                 .route("/api/evenements", post(publier).get(lire))
+                .route(
+                    "/api/fichiers/{hash}",
+                    get(lire_fichier)
+                        .put(deposer_fichier)
+                        .layer(DefaultBodyLimit::max(PHOTO_TAILLE_MAX as usize)),
+                )
                 .fallback_service(ServeDir::new(web))
                 .layer(middleware::from_fn(revalider_coquille))
                 .layer(middleware::from_fn(journaliser))
@@ -345,9 +358,99 @@ async fn lire(
     Ok(Json(json!({ "evenements": evs, "heure_noeud": now_ms() })))
 }
 
+/// Vérifie l'en-tête d'un membre pour « METHODE /api/fichiers/{hash} » et
+/// renvoie le chemin du fichier. Le hash est validé avant tout accès disque.
+async fn acces_fichier(
+    e: &Etat,
+    h: &HeaderMap,
+    methode: &str,
+    hash: &str,
+) -> Result<PathBuf, Erreur> {
+    if !hash_valide(hash) {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "identifiant de fichier invalide",
+        ));
+    }
+    let auth = h
+        .get("x-pointage-auth")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "authentification manquante"))?;
+    e.lock()
+        .await
+        .authentifier(auth, &format!("{methode} /api/fichiers/{hash}"))
+        .map_err(|x| err(StatusCode::UNAUTHORIZED, x))?;
+    let dossier = DOSSIER_FICHIERS
+        .get()
+        .ok_or_else(|| err(StatusCode::INTERNAL_SERVER_ERROR, "stockage indisponible"))?;
+    Ok(dossier.join(hash))
+}
+
+/// Dépôt d'un fichier (corps brut). Le nœud recalcule le SHA-256 : le nom est
+/// une preuve du contenu. Écriture atomique (temporaire puis rename), idempotente.
+async fn deposer_fichier(
+    State(e): State<Etat>,
+    Path(hash): Path<String>,
+    h: HeaderMap,
+    corps: Bytes,
+) -> Result<StatusCode, Erreur> {
+    let chemin = acces_fichier(&e, &h, "PUT", &hash).await?;
+    if corps.is_empty() || corps.len() as i64 > PHOTO_TAILLE_MAX {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "taille de 1 octet à 5 Mo requise",
+        ));
+    }
+    if journal::sha256_hex(&corps) != hash {
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "le contenu ne correspond pas au hash",
+        ));
+    }
+    if chemin.exists() {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    let temporaire = chemin.with_extension("tmp");
+    let ecrit =
+        std::fs::write(&temporaire, &corps).and_then(|_| std::fs::rename(&temporaire, &chemin));
+    ecrit.map_err(|_| {
+        let _ = std::fs::remove_file(&temporaire);
+        err(StatusCode::INTERNAL_SERVER_ERROR, "écriture impossible")
+    })?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Lecture d'un fichier déposé, réservée aux membres.
+async fn lire_fichier(
+    State(e): State<Etat>,
+    Path(hash): Path<String>,
+    h: HeaderMap,
+) -> Result<Response, Erreur> {
+    let chemin = acces_fichier(&e, &h, "GET", &hash).await?;
+    let octets =
+        std::fs::read(&chemin).map_err(|_| err(StatusCode::NOT_FOUND, "fichier inconnu"))?;
+    Ok(([(header::CONTENT_TYPE, "application/octet-stream")], octets).into_response())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hash_de_fichier_valide_seulement_en_hex_minuscule() {
+        assert!(hash_valide(&"0f".repeat(32)));
+        assert!(!hash_valide(&"0F".repeat(32)));
+        assert!(!hash_valide("../../etc/passwd"));
+        assert!(!hash_valide(&"a".repeat(63)));
+        assert!(!hash_valide(&format!("{}/", "a".repeat(63))));
+    }
+
+    #[test]
+    fn le_hash_du_contenu_nomme_le_fichier() {
+        let h = journal::sha256_hex(b"photo");
+        assert!(hash_valide(&h));
+        assert_ne!(h, journal::sha256_hex(b"autre"));
+    }
 
     #[test]
     fn empreinte_change_avec_le_contenu() {

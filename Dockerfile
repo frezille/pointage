@@ -4,6 +4,9 @@ WORKDIR /src
 COPY Cargo.toml Cargo.lock ./
 COPY core core
 COPY node node
+# ffi/ (pont Android) est membre de l'espace de travail : copié pour que cargo
+# lise l'espace, mais il n'est pas compilé dans l'image.
+COPY ffi ffi
 # Registre cargo et dossier target en caches BuildKit : réutilisés d'un build à
 # l'autre, ils n'entrent dans aucune couche d'image et ne se dupliquent donc pas
 # à chaque reconstruction. Le binaire est copié hors du cache pour l'étape suivante.

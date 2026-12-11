@@ -66,7 +66,7 @@ const LIEUX_JOURNEE: [&str; 3] = ["atelier", "domicile", "autre"];
 /// sur les seules règles communes (étage 1), s'il vient d'un membre de terrain.
 /// Les types qui donnent des droits (entreprise, invitation, membre) sont ici :
 /// ils ne peuvent jamais passer pour un type inconnu.
-const TYPES_CONNUS: [&str; 10] = [
+const TYPES_CONNUS: [&str; 12] = [
     "entreprise",
     "invitation",
     "membre",
@@ -77,10 +77,22 @@ const TYPES_CONNUS: [&str; 10] = [
     "correction",
     "oubli",
     "pointage.journee",
+    "message.texte",
+    "message.photo",
 ];
+
+/// Taille maximale d'une photo jointe à un message, en octets.
+pub const PHOTO_TAILLE_MAX: i64 = 5 * 1024 * 1024;
+
+/// Vrai pour un SHA-256 en hexadécimal minuscule (64 caractères) : seul format
+/// accepté pour nommer un fichier, ce qui exclut toute traversée de chemin.
+pub fn hash_valide(h: &str) -> bool {
+    h.len() == 64 && h.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
 
 /// Ce que l'étage 1 sait de l'auteur, passé à l'étage 2.
 struct Admission<'a> {
+    hash: &'a str,
     auteur: &'a str,
     seq: i64,
     genese: bool,
@@ -95,7 +107,12 @@ pub struct Journal {
     dossier: std::path::PathBuf,
     /// Vrai seulement pendant `adopter` : la seule fenêtre où une genèse est admise.
     adoption: bool,
+    /// Sur un appareil qui rejoint : hash de la genèse attendue (le `e` de
+    /// l'invitation, ADR 0005). C'est la seule genèse qu'il admettra.
+    entreprise_attendue: Option<String>,
 }
+
+mod appareil;
 
 /// Versions de format admises pour un nouvel événement. La v1 (entreprise et
 /// membres signés par le nœud) reste lisible par `verifier_tout`.
@@ -111,6 +128,13 @@ fn texte_valide(v: &Value, max: usize) -> Option<&str> {
     v.as_str()
         .map(str::trim)
         .filter(|t| !t.is_empty() && t.len() <= max)
+}
+
+/// Comme texte_valide, mais la limite compte des caractères, pas des octets.
+fn texte_valide_car(v: &Value, max: usize) -> Option<&str> {
+    v.as_str()
+        .map(str::trim)
+        .filter(|t| !t.is_empty() && t.chars().count() <= max)
 }
 
 impl Journal {
@@ -135,6 +159,7 @@ impl Journal {
         let db = Connection::open(dossier.join("journal.sqlite")).map_err(|e| e.to_string())?;
         db.execute_batch(
             "PRAGMA journal_mode=WAL;
+             PRAGMA busy_timeout=5000;
              CREATE TABLE IF NOT EXISTS evenements (
                rang INTEGER PRIMARY KEY AUTOINCREMENT,
                hash TEXT NOT NULL UNIQUE, auteur TEXT NOT NULL, seq INTEGER NOT NULL,
@@ -151,7 +176,9 @@ impl Journal {
              CREATE TRIGGER IF NOT EXISTS pas_de_modif BEFORE UPDATE ON evenements
                BEGIN SELECT RAISE(ABORT, 'journal en ajout seul'); END;
              CREATE TRIGGER IF NOT EXISTS pas_de_suppr BEFORE DELETE ON evenements
-               BEGIN SELECT RAISE(ABORT, 'journal en ajout seul'); END;",
+               BEGIN SELECT RAISE(ABORT, 'journal en ajout seul'); END;
+             -- Sur un appareil : événements propres que le nœud a confirmés (ADR 0005).
+             CREATE TABLE IF NOT EXISTS confirmes (hash TEXT PRIMARY KEY);",
         )
         .map_err(|e| e.to_string())?;
         Ok(Self {
@@ -159,6 +186,7 @@ impl Journal {
             cle: SigningKey::from_bytes(&graine),
             dossier: dossier.to_path_buf(),
             adoption: false,
+            entreprise_attendue: None,
         })
     }
 
@@ -177,8 +205,8 @@ impl Journal {
             .map_err(|e| e.to_string())
     }
 
-    /// Le nœud signe et ajoute un événement à sa propre chaîne.
-    fn emettre(&mut self, type_: &str, corps: Value) -> Result<String, String> {
+    /// Signe et ajoute un événement à la chaîne de ce pair (nœud ou appareil).
+    pub fn emettre(&mut self, type_: &str, corps: Value) -> Result<String, String> {
         let auteur = self.cle_publique();
         let (seq, prec) = match self.dernier(&auteur)? {
             Some((s, h)) => (s + 1, Value::String(h)),
@@ -338,6 +366,7 @@ impl Journal {
             return Err("auteur inconnu de ce nœud".into());
         }
         let ctx = Admission {
+            hash: &hash,
             auteur,
             seq,
             genese,
@@ -400,7 +429,8 @@ impl Journal {
     ) -> Result<Option<String>, String> {
         match type_ {
             "entreprise" if ctx.genese => {
-                if !self.adoption {
+                let attendue = self.entreprise_attendue.as_deref() == Some(ctx.hash);
+                if !self.adoption && !attendue {
                     return Err("nœud pas encore rattaché à une entreprise".into());
                 }
                 if ctx.seq != 0 {
@@ -511,9 +541,61 @@ impl Journal {
             "pointage.journee" if ctx.terrain => {
                 self.valider_journee(ctx.auteur, corps, None)?;
             }
+            "message.texte" if ctx.terrain => {
+                if !self.canal_existe(&corps["canal"])? {
+                    return Err("message : canal inconnu".into());
+                }
+                if self.canal_clos(corps["canal"].as_str().unwrap_or(""))? {
+                    return Err("message : chantier clôturé".into());
+                }
+                texte_valide_car(&corps["texte"], 2000)
+                    .ok_or("message : texte requis, 2000 caractères au plus")?;
+            }
+            "message.photo" if ctx.terrain => {
+                if !self.canal_existe(&corps["canal"])? {
+                    return Err("photo : canal inconnu".into());
+                }
+                if self.canal_clos(corps["canal"].as_str().unwrap_or(""))? {
+                    return Err("photo : chantier clôturé".into());
+                }
+                let fichier = corps["fichier"].as_str().unwrap_or("");
+                if !hash_valide(fichier) {
+                    return Err("photo : fichier = SHA-256 en hexadécimal minuscule".into());
+                }
+                match corps["taille"].as_i64() {
+                    Some(t) if (1..=PHOTO_TAILLE_MAX).contains(&t) => {}
+                    _ => return Err("photo : taille de 1 octet à 5 Mo requise".into()),
+                }
+                if !corps["legende"].is_null() {
+                    texte_valide_car(&corps["legende"], 500)
+                        .ok_or("photo : légende de 500 caractères au plus")?;
+                }
+            }
             _ => return Err(format!("type « {type_} » refusé pour cet auteur")),
         }
         Ok(None)
+    }
+
+    /// Un chantier est clos si sa dernière clôture/réouverture est une clôture.
+    fn canal_clos(&self, canal: &str) -> Result<bool, String> {
+        let mut req = self
+            .db
+            .prepare(
+                "SELECT type, charge FROM evenements
+                 WHERE type IN ('canal.cloture','canal.reouverture') ORDER BY rang DESC",
+            )
+            .map_err(|e| e.to_string())?;
+        let lignes = req
+            .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(|e| e.to_string())?;
+        for l in lignes {
+            let (type_, charge) = l.map_err(|e| e.to_string())?;
+            let c: Value = serde_json::from_str(&charge).unwrap_or(Value::Null);
+            if c["corps"]["canal"] == canal {
+                return Ok(type_ == "canal.cloture");
+            }
+        }
+        Ok(false)
     }
 
     fn canal_existe(&self, canal: &Value) -> Result<bool, String> {
@@ -744,17 +826,17 @@ impl Journal {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn journal_vierge() -> (Journal, std::path::PathBuf) {
+    pub(crate) fn journal_vierge() -> (Journal, std::path::PathBuf) {
         let d =
             std::env::temp_dir().join(format!("pointage-test-{}", hex::encode(aleatoire::<6>())));
         std::fs::create_dir_all(&d).unwrap();
         (Journal::ouvrir(&d).unwrap(), d)
     }
 
-    fn appareil() -> (SigningKey, String) {
+    pub(crate) fn appareil() -> (SigningKey, String) {
         let k = SigningKey::from_bytes(&aleatoire::<32>());
         let pubk = hex::encode(k.verifying_key().to_bytes());
         (k, pubk)
@@ -765,7 +847,7 @@ mod tests {
         format!("{cle}.{ts}.{sig}")
     }
 
-    fn ev(
+    pub(crate) fn ev(
         k: &SigningKey,
         cle: &str,
         seq: i64,
@@ -778,11 +860,11 @@ mod tests {
         (charge, sig)
     }
 
-    fn h(e: &(String, String)) -> String {
+    pub(crate) fn h(e: &(String, String)) -> String {
         sha256_hex(e.0.as_bytes())
     }
 
-    fn invitation(
+    pub(crate) fn invitation(
         k: &SigningKey,
         cle: &str,
         seq: i64,
@@ -795,7 +877,8 @@ mod tests {
     }
 
     /// Entreprise créée sur un appareil, nœud adopté avec le code « NOEUD ».
-    fn entreprise_adoptee() -> (Journal, std::path::PathBuf, SigningKey, String, String) {
+    pub(crate) fn entreprise_adoptee() -> (Journal, std::path::PathBuf, SigningKey, String, String)
+    {
         let (mut j, d) = journal_vierge();
         let (k, cle) = appareil();
         let g = ev(
@@ -1036,6 +1119,184 @@ mod tests {
             j.ajouter(&e.0, &e.1).is_err(),
             "un technicien ne renomme pas"
         );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn message_texte_admission() {
+        let (mut j, d, kt, ct, prec, canal) = chantier_ouvert();
+        let m = |seq: i64, prec: &str, corps: Value| {
+            ev(&kt, &ct, seq, Some(prec), "message.texte", corps)
+        };
+        let a = m(
+            1,
+            &prec,
+            json!({"canal":canal,"texte":"Bonjour","apercu":"Bonjour"}),
+        );
+        j.ajouter(&a.0, &a.1).unwrap();
+        let b = m(2, &h(&a), json!({"canal":canal,"texte":"  "}));
+        assert!(j.ajouter(&b.0, &b.1).is_err(), "texte vide");
+        let b = m(2, &h(&a), json!({"canal":canal,"texte":"x".repeat(2001)}));
+        assert!(j.ajouter(&b.0, &b.1).is_err(), "texte trop long");
+        let b = m(2, &h(&a), json!({"texte":"sans canal"}));
+        assert!(j.ajouter(&b.0, &b.1).is_err(), "canal requis");
+        assert!(
+            j.emettre("message.texte", json!({"canal":canal,"texte":"Salut"}))
+                .is_err(),
+            "le nœud n'écrit pas"
+        );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn message_photo_admission() {
+        let (mut j, d, kt, ct, prec, canal) = chantier_ouvert();
+        let hash = "a".repeat(64);
+        let p = |seq: i64, prec: &str, corps: Value| {
+            ev(&kt, &ct, seq, Some(prec), "message.photo", corps)
+        };
+        let a = p(
+            1,
+            &prec,
+            json!({"canal":canal,"fichier":hash,"taille":120000,"legende":"Moteur","apercu":"Photo"}),
+        );
+        j.ajouter(&a.0, &a.1).unwrap();
+        let b = p(
+            2,
+            &h(&a),
+            json!({"canal":canal,"fichier":"A".repeat(64),"taille":10}),
+        );
+        assert!(j.ajouter(&b.0, &b.1).is_err(), "hash en majuscules");
+        let b = p(
+            2,
+            &h(&a),
+            json!({"canal":canal,"fichier":"../x","taille":10}),
+        );
+        assert!(j.ajouter(&b.0, &b.1).is_err(), "hash invalide");
+        let b = p(
+            2,
+            &h(&a),
+            json!({"canal":canal,"fichier":hash,"taille":5 * 1024 * 1024 + 1}),
+        );
+        assert!(j.ajouter(&b.0, &b.1).is_err(), "trop gros");
+        let b = p(2, &h(&a), json!({"canal":canal,"fichier":hash,"taille":0}));
+        assert!(j.ajouter(&b.0, &b.1).is_err(), "vide");
+        let b = p(
+            2,
+            &h(&a),
+            json!({"canal":canal,"fichier":hash,"taille":9,"legende":"x".repeat(501)}),
+        );
+        assert!(j.ajouter(&b.0, &b.1).is_err(), "légende trop longue");
+        assert!(
+            j.emettre(
+                "message.photo",
+                json!({"canal":canal,"fichier":hash,"taille":9})
+            )
+            .is_err(),
+            "le nœud n'écrit pas"
+        );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn message_photo_refuse_sur_chantier_clos() {
+        let (mut j, d, k, cle, dernier) = entreprise_adoptee();
+        let i = invitation(&k, &cle, 2, &dernier, "TECH-0001", "technicien");
+        j.ajouter(&i.0, &i.1).unwrap();
+        let c = ev(
+            &k,
+            &cle,
+            3,
+            Some(&h(&i)),
+            "canal.creation",
+            json!({"client":"C"}),
+        );
+        j.ajouter(&c.0, &c.1).unwrap();
+        let (kt, ct) = appareil();
+        let m = ev(
+            &kt,
+            &ct,
+            0,
+            None,
+            "membre",
+            json!({"code":"TECH-0001","nom":"Bob"}),
+        );
+        j.ajouter(&m.0, &m.1).unwrap();
+        let canal = h(&c);
+        let x = ev(
+            &k,
+            &cle,
+            4,
+            Some(&h(&c)),
+            "canal.cloture",
+            json!({"canal":canal}),
+        );
+        j.ajouter(&x.0, &x.1).unwrap();
+        let t = ev(
+            &kt,
+            &ct,
+            1,
+            Some(&h(&m)),
+            "message.photo",
+            json!({"canal":canal,"fichier":"b".repeat(64),"taille":10}),
+        );
+        assert!(j.ajouter(&t.0, &t.1).unwrap_err().contains("clôturé"));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn message_texte_refuse_sur_chantier_clos() {
+        let (mut j, d, k, cle, dernier) = entreprise_adoptee();
+        let i = invitation(&k, &cle, 2, &dernier, "TECH-0001", "technicien");
+        j.ajouter(&i.0, &i.1).unwrap();
+        let c = ev(
+            &k,
+            &cle,
+            3,
+            Some(&h(&i)),
+            "canal.creation",
+            json!({"client":"C"}),
+        );
+        j.ajouter(&c.0, &c.1).unwrap();
+        let (kt, ct) = appareil();
+        let m = ev(
+            &kt,
+            &ct,
+            0,
+            None,
+            "membre",
+            json!({"code":"TECH-0001","nom":"Bob"}),
+        );
+        j.ajouter(&m.0, &m.1).unwrap();
+        let canal = h(&c);
+        let x = ev(
+            &k,
+            &cle,
+            4,
+            Some(&h(&c)),
+            "canal.cloture",
+            json!({"canal":canal}),
+        );
+        j.ajouter(&x.0, &x.1).unwrap();
+        let t = ev(
+            &kt,
+            &ct,
+            1,
+            Some(&h(&m)),
+            "message.texte",
+            json!({"canal":canal,"texte":"Salut"}),
+        );
+        assert!(j.ajouter(&t.0, &t.1).unwrap_err().contains("clôturé"));
+        let r = ev(
+            &k,
+            &cle,
+            5,
+            Some(&h(&x)),
+            "canal.reouverture",
+            json!({"canal":canal}),
+        );
+        j.ajouter(&r.0, &r.1).unwrap();
+        j.ajouter(&t.0, &t.1).unwrap();
         std::fs::remove_dir_all(d).unwrap();
     }
 

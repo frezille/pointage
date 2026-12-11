@@ -1,0 +1,23 @@
+[package]
+name = "pointage-ffi"
+version = "0.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+
+# Pont entre le cœur Rust et l'appli Android (ADR 0004), généré par UniFFI.
+[lib]
+crate-type = ["cdylib", "lib"]
+name = "pointage_ffi"
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "uniffi-bindgen.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli"]
+
+[dependencies]
+pointage-core = { path = "../core" }
+serde_json = "1.0.157"
+uniffi = "0.33.0"
