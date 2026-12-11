@@ -3,6 +3,7 @@
 ## Non publié
 
 ### Décisions
+- Boîte : plafond de stockage de 1 Gio, réglable par POINTAGE_BOITE_MAX_MO, avec un refus 507 au-delà.
 - ADR 0006 (accepté) : synchronisation sans nœud par une boîte aux lettres qui ne stocke que des événements chiffrés par une clé de l'entreprise.
 
 ### Ajouté (ADR 0006)
