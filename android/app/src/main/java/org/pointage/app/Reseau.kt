@@ -14,25 +14,36 @@ class Reseau(adresse: String) {
     fun post(chemin: String, corps: String): String =
         appel("POST", chemin, corps, mapOf("content-type" to "application/json"))
 
-    private fun appel(methode: String, chemin: String, corps: String?, entetes: Map<String, String>): String {
+    /** Dépose un fichier (corps brut) ; le nœud en vérifie le SHA-256. */
+    fun put(chemin: String, corps: ByteArray, entetes: Map<String, String>) {
+        appelOctets("PUT", chemin, corps, entetes + ("content-type" to "application/octet-stream"))
+    }
+
+    fun getOctets(chemin: String, entetes: Map<String, String>): ByteArray =
+        appelOctets("GET", chemin, null, entetes)
+
+    private fun appel(methode: String, chemin: String, corps: String?, entetes: Map<String, String>): String =
+        appelOctets(methode, chemin, corps?.toByteArray(), entetes).toString(Charsets.UTF_8)
+
+    private fun appelOctets(methode: String, chemin: String, corps: ByteArray?, entetes: Map<String, String>): ByteArray {
         val c = URI("$base$chemin").toURL().openConnection() as HttpURLConnection
         try {
             c.requestMethod = methode
             c.connectTimeout = 10_000
-            c.readTimeout = 20_000
+            c.readTimeout = 60_000
             // Une redirection vient d'un proxy d'authentification devant le nœud :
             // l'appli ne peut pas s'y connecter comme un navigateur.
             c.instanceFollowRedirects = false
             entetes.forEach { (k, v) -> c.setRequestProperty(k, v) }
             if (corps != null) {
                 c.doOutput = true
-                c.outputStream.use { it.write(corps.toByteArray()) }
+                c.outputStream.use { it.write(corps) }
             }
             val code = c.responseCode
             if (code in 300..399) throw IOException("Le nœud demande une connexion (proxy) : utilise son adresse locale.")
-            val texte = (if (code < 400) c.inputStream else c.errorStream)?.bufferedReader()?.use { it.readText() } ?: ""
-            if (code >= 400) throw IOException("Nœud : erreur $code ${texte.take(200)}")
-            return texte
+            val octets = (if (code < 400) c.inputStream else c.errorStream)?.use { it.readBytes() } ?: ByteArray(0)
+            if (code >= 400) throw IOException("Nœud : erreur $code ${octets.toString(Charsets.UTF_8).take(200)}")
+            return octets
         } finally {
             c.disconnect()
         }

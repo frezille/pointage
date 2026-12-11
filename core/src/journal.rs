@@ -66,7 +66,7 @@ const LIEUX_JOURNEE: [&str; 3] = ["atelier", "domicile", "autre"];
 /// sur les seules règles communes (étage 1), s'il vient d'un membre de terrain.
 /// Les types qui donnent des droits (entreprise, invitation, membre) sont ici :
 /// ils ne peuvent jamais passer pour un type inconnu.
-const TYPES_CONNUS: [&str; 11] = [
+const TYPES_CONNUS: [&str; 12] = [
     "entreprise",
     "invitation",
     "membre",
@@ -78,7 +78,17 @@ const TYPES_CONNUS: [&str; 11] = [
     "oubli",
     "pointage.journee",
     "message.texte",
+    "message.photo",
 ];
+
+/// Taille maximale d'une photo jointe à un message, en octets.
+pub const PHOTO_TAILLE_MAX: i64 = 5 * 1024 * 1024;
+
+/// Vrai pour un SHA-256 en hexadécimal minuscule (64 caractères) : seul format
+/// accepté pour nommer un fichier, ce qui exclut toute traversée de chemin.
+pub fn hash_valide(h: &str) -> bool {
+    h.len() == 64 && h.bytes().all(|c| matches!(c, b'0'..=b'9' | b'a'..=b'f'))
+}
 
 /// Ce que l'étage 1 sait de l'auteur, passé à l'étage 2.
 struct Admission<'a> {
@@ -540,6 +550,26 @@ impl Journal {
                 }
                 texte_valide_car(&corps["texte"], 2000)
                     .ok_or("message : texte requis, 2000 caractères au plus")?;
+            }
+            "message.photo" if ctx.terrain => {
+                if !self.canal_existe(&corps["canal"])? {
+                    return Err("photo : canal inconnu".into());
+                }
+                if self.canal_clos(corps["canal"].as_str().unwrap_or(""))? {
+                    return Err("photo : chantier clôturé".into());
+                }
+                let fichier = corps["fichier"].as_str().unwrap_or("");
+                if !hash_valide(fichier) {
+                    return Err("photo : fichier = SHA-256 en hexadécimal minuscule".into());
+                }
+                match corps["taille"].as_i64() {
+                    Some(t) if (1..=PHOTO_TAILLE_MAX).contains(&t) => {}
+                    _ => return Err("photo : taille de 1 octet à 5 Mo requise".into()),
+                }
+                if !corps["legende"].is_null() {
+                    texte_valide_car(&corps["legende"], 500)
+                        .ok_or("photo : légende de 500 caractères au plus")?;
+                }
             }
             _ => return Err(format!("type « {type_} » refusé pour cet auteur")),
         }
@@ -1115,6 +1145,102 @@ pub(crate) mod tests {
                 .is_err(),
             "le nœud n'écrit pas"
         );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn message_photo_admission() {
+        let (mut j, d, kt, ct, prec, canal) = chantier_ouvert();
+        let hash = "a".repeat(64);
+        let p = |seq: i64, prec: &str, corps: Value| {
+            ev(&kt, &ct, seq, Some(prec), "message.photo", corps)
+        };
+        let a = p(
+            1,
+            &prec,
+            json!({"canal":canal,"fichier":hash,"taille":120000,"legende":"Moteur","apercu":"Photo"}),
+        );
+        j.ajouter(&a.0, &a.1).unwrap();
+        let b = p(
+            2,
+            &h(&a),
+            json!({"canal":canal,"fichier":"A".repeat(64),"taille":10}),
+        );
+        assert!(j.ajouter(&b.0, &b.1).is_err(), "hash en majuscules");
+        let b = p(
+            2,
+            &h(&a),
+            json!({"canal":canal,"fichier":"../x","taille":10}),
+        );
+        assert!(j.ajouter(&b.0, &b.1).is_err(), "hash invalide");
+        let b = p(
+            2,
+            &h(&a),
+            json!({"canal":canal,"fichier":hash,"taille":5 * 1024 * 1024 + 1}),
+        );
+        assert!(j.ajouter(&b.0, &b.1).is_err(), "trop gros");
+        let b = p(2, &h(&a), json!({"canal":canal,"fichier":hash,"taille":0}));
+        assert!(j.ajouter(&b.0, &b.1).is_err(), "vide");
+        let b = p(
+            2,
+            &h(&a),
+            json!({"canal":canal,"fichier":hash,"taille":9,"legende":"x".repeat(501)}),
+        );
+        assert!(j.ajouter(&b.0, &b.1).is_err(), "légende trop longue");
+        assert!(
+            j.emettre(
+                "message.photo",
+                json!({"canal":canal,"fichier":hash,"taille":9})
+            )
+            .is_err(),
+            "le nœud n'écrit pas"
+        );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn message_photo_refuse_sur_chantier_clos() {
+        let (mut j, d, k, cle, dernier) = entreprise_adoptee();
+        let i = invitation(&k, &cle, 2, &dernier, "TECH-0001", "technicien");
+        j.ajouter(&i.0, &i.1).unwrap();
+        let c = ev(
+            &k,
+            &cle,
+            3,
+            Some(&h(&i)),
+            "canal.creation",
+            json!({"client":"C"}),
+        );
+        j.ajouter(&c.0, &c.1).unwrap();
+        let (kt, ct) = appareil();
+        let m = ev(
+            &kt,
+            &ct,
+            0,
+            None,
+            "membre",
+            json!({"code":"TECH-0001","nom":"Bob"}),
+        );
+        j.ajouter(&m.0, &m.1).unwrap();
+        let canal = h(&c);
+        let x = ev(
+            &k,
+            &cle,
+            4,
+            Some(&h(&c)),
+            "canal.cloture",
+            json!({"canal":canal}),
+        );
+        j.ajouter(&x.0, &x.1).unwrap();
+        let t = ev(
+            &kt,
+            &ct,
+            1,
+            Some(&h(&m)),
+            "message.photo",
+            json!({"canal":canal,"fichier":"b".repeat(64),"taille":10}),
+        );
+        assert!(j.ajouter(&t.0, &t.1).unwrap_err().contains("clôturé"));
         std::fs::remove_dir_all(d).unwrap();
     }
 

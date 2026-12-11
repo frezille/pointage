@@ -21,6 +21,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -42,6 +43,8 @@ import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 import org.pointage.app.Etat
 import org.pointage.app.Vue
+import org.pointage.app.lirePhoto
+import androidx.compose.ui.graphics.asImageBitmap
 import uniffi.pointage_ffi.Journee
 
 /** Le fil d'un chantier : une discussion où chaque événement est une bulle. */
@@ -82,11 +85,18 @@ fun Fil(etat: Etat, canal: String) {
 @Composable
 private fun BarreSaisie(etat: Etat, canal: String) {
     var texte by remember { mutableStateOf("") }
+    val choisirPhoto = androidx.activity.compose.rememberLauncherForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
+    ) { uri -> if (uri != null) etat.envoyerPhoto(canal, uri) }
     Row(
         Modifier.fillMaxWidth().navigationBarsPadding().padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        IconButton({
+            choisirPhoto.launch(androidx.activity.result.PickVisualMediaRequest(
+                androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
+        }, enabled = !etat.occupe) { Icon(Pictos.photo, "Photo") }
         OutlinedTextField(texte, { texte = it.take(2000) }, Modifier.weight(1f), placeholder = { Text("Message") },
             shape = RoundedCornerShape(24.dp), maxLines = 4)
         if (texte.isNotBlank()) {
@@ -120,12 +130,48 @@ private fun Bulle(etat: Etat, e: JSONObject, journees: Map<String, Journee>, cho
             if (j == null) Systeme("${etat.nom(auteur)} : pointage annulé")
             else CartePointage(etat, j, e.optLong("ts"), moi) { if (moi) choisir(j) }
         }
+        "message.photo" -> BullePhoto(etat, etat.nom(auteur), moi, heure(e.optLong("ts")), c.optString("fichier"), c.optString("legende"))
         "message.texte" -> Message(etat.nom(auteur), moi, heure(e.optLong("ts")), c.optString("texte"), inconnu = false)
         else -> Message(
             etat.nom(auteur), moi, heure(e.optLong("ts")),
             c.optString("apercu").ifBlank { e.optString("type") },
             inconnu = e.optString("type") != "pointage",
         )
+    }
+}
+
+/** Photo en vignette ; au toucher, plein écran. Absente : elle arrive à la prochaine synchro. */
+@Composable
+private fun BullePhoto(etat: Etat, qui: String, moi: Boolean, quand: String, fichier: String, legende: String) {
+    val contexte = androidx.compose.ui.platform.LocalContext.current
+    // Relue quand la synchro a fini (etat.occupe repasse à faux) : la photo téléchargée apparaît.
+    val vignette = remember(fichier, etat.occupe) { lirePhoto(contexte, fichier, 400) }
+    var plein by remember { mutableStateOf(false) }
+    Box(Modifier.pleine(), contentAlignment = if (moi) Alignment.CenterEnd else Alignment.CenterStart) {
+        Surface(
+            Modifier.widthIn(max = 300.dp), shape = RoundedCornerShape(16.dp),
+            color = if (moi) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surface,
+        ) {
+            Column(Modifier.padding(6.dp)) {
+                if (!moi) Text(qui, Modifier.padding(4.dp), fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp, color = MaterialTheme.colorScheme.primary)
+                if (vignette != null) {
+                    androidx.compose.foundation.Image(
+                        vignette.asImageBitmap(), "Photo", Modifier.clickable { plein = true },
+                    )
+                } else Text("Photo en attente", Modifier.padding(12.dp))
+                if (legende.isNotBlank()) Text(legende, Modifier.padding(4.dp))
+                Text(quand, Modifier.align(Alignment.End).padding(horizontal = 4.dp), fontSize = 11.sp)
+            }
+        }
+    }
+    if (plein) {
+        val grande = remember(fichier) { lirePhoto(contexte, fichier, 1600) }
+        androidx.compose.ui.window.Dialog({ plein = false }) {
+            if (grande != null) androidx.compose.foundation.Image(
+                grande.asImageBitmap(), "Photo", Modifier.fillMaxWidth().clickable { plein = false },
+            )
+        }
     }
 }
 

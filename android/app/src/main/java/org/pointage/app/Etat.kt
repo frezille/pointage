@@ -31,7 +31,7 @@ data class Chantier(val id: String, val client: String, val detail: String, val 
 class Etat(app: Application) : AndroidViewModel(app) {
     val appareil: Appareil = Appareil.ouvrir(app.filesDir.path)
     private val prefs = app.getSharedPreferences("pointage", Context.MODE_PRIVATE)
-    private val synchro = Synchro(appareil, prefs)
+    private val synchro = Synchro(appareil, prefs, dossierFichiers(app))
 
     var noeud by mutableStateOf(prefs.getString("noeud", null))
         private set
@@ -139,6 +139,19 @@ class Etat(app: Application) : AndroidViewModel(app) {
         JSONObject().put("canal", canal).put("texte", texte).put("apercu", texte.take(200)),
         ensuite,
     )
+
+    /** Réduit la photo, la range sous son SHA-256, puis émet message.photo (le fichier part à la synchro). */
+    fun envoyerPhoto(canal: String, uri: android.net.Uri) = lancer {
+        withContext(Dispatchers.IO) {
+            val app = getApplication<Application>()
+            val octets = reduirePhoto(app, uri)
+            val hash = rangerPhoto(app, octets)
+            val corps = JSONObject().put("canal", canal).put("fichier", hash)
+                .put("taille", octets.size).put("apercu", "Photo")
+            appareil.emettre("message.photo", corps.toString())
+        }
+        withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
+    }
 
     /**
      * Invitation comme la PWA : seul le hash du code entre dans le journal, le code

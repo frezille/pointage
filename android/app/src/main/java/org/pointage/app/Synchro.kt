@@ -9,6 +9,7 @@ import androidx.work.NetworkType
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
+import java.io.File
 import java.util.concurrent.TimeUnit
 import org.json.JSONArray
 import org.json.JSONObject
@@ -16,19 +17,65 @@ import uniffi.pointage_ffi.Appareil
 import uniffi.pointage_ffi.Envoi
 
 /** Échange avec le nœud, partagé par l'écran (Etat) et la synchro en arrière-plan. */
-class Synchro(private val appareil: Appareil, private val prefs: SharedPreferences) {
+class Synchro(
+    private val appareil: Appareil,
+    private val prefs: SharedPreferences,
+    private val dossier: File,
+) {
 
     /** Envoie les événements propres non confirmés, puis reçoit la suite. Sans nœud : rien, sans erreur. */
     fun lancer() {
         val r = Reseau(prefs.getString("noeud", null) ?: return)
         val envoi = appareil.aEnvoyer()
         if (envoi.isNotEmpty()) {
+            // Le fichier d'abord, pour qu'il soit là quand l'événement arrive.
+            deposerPhotos(r)
             val rep = JSONObject(r.post("/api/evenements", lot(envoi)))
             val acquis = rep.optJSONArray("acquis") ?: JSONArray()
             for (i in 0 until acquis.length()) appareil.confirmer(acquis.getJSONObject(i).getString("hash"))
             if (rep.has("rejet")) error("Refusé par le nœud : ${rep.getString("rejet")}")
         }
         recevoir(r)
+        telechargerPhotos(r)
+    }
+
+    private fun photos(): List<JSONObject> {
+        val tab = JSONArray(appareil.evenementsJson())
+        return (0 until tab.length()).map { tab.getJSONObject(it) }.filter { it.optString("type") == "message.photo" }
+    }
+
+    /** Envoie par PUT mes photos pas encore déposées ; idempotent, la liste « envoyés » évite de répéter. */
+    private fun deposerPhotos(r: Reseau) {
+        val envoyes = prefs.getStringSet("photos_envoyees", emptySet())!!.toMutableSet()
+        val moi = appareil.clePublique()
+        for (e in photos().filter { it.optString("auteur") == moi }) {
+            val hash = e.getJSONObject("corps").getString("fichier")
+            val f = File(dossier, hash)
+            if (hash in envoyes || !f.exists()) continue
+            val chemin = "/api/fichiers/$hash"
+            r.put(chemin, f.readBytes(), mapOf("x-pointage-auth" to appareil.enteteAuth("PUT $chemin")))
+            envoyes.add(hash)
+            prefs.edit().putStringSet("photos_envoyees", envoyes).apply()
+        }
+    }
+
+    /** Télécharge par GET les photos référencées et absentes ; une photo introuvable ne bloque pas les autres. */
+    private fun telechargerPhotos(r: Reseau) {
+        dossier.mkdirs()
+        for (e in photos()) {
+            val hash = e.getJSONObject("corps").optString("fichier")
+            val f = File(dossier, hash)
+            if (f.exists() || !Regex("[0-9a-f]{64}").matches(hash)) continue
+            val chemin = "/api/fichiers/$hash"
+            val octets = runCatching {
+                r.getOctets(chemin, mapOf("x-pointage-auth" to appareil.enteteAuth("GET $chemin")))
+            }.getOrNull() ?: continue
+            // Le nom est le SHA-256 du contenu : on ne range rien d'autre.
+            if (sha256(octets) != hash) continue
+            val tmp = File(dossier, "$hash.tmp")
+            tmp.writeBytes(octets)
+            tmp.renameTo(f)
+        }
     }
 
     fun recevoir(r: Reseau) {
@@ -67,6 +114,12 @@ class Synchro(private val appareil: Appareil, private val prefs: SharedPreferenc
 class SynchroTravail(contexte: Context, params: WorkerParameters) : CoroutineWorker(contexte, params) {
     override suspend fun doWork(): Result = runCatching {
         val prefs = applicationContext.getSharedPreferences("pointage", Context.MODE_PRIVATE)
-        Synchro(Appareil.ouvrir(applicationContext.filesDir.path), prefs).lancer()
+        Synchro(Appareil.ouvrir(applicationContext.filesDir.path), prefs, dossierFichiers(applicationContext)).lancer()
     }.fold({ Result.success() }, { Result.retry() })
 }
+
+/** Dossier des photos de l'appareil : filesDir/fichiers/<sha256>. */
+fun dossierFichiers(contexte: Context) = File(contexte.filesDir, "fichiers")
+
+fun sha256(octets: ByteArray): String =
+    java.security.MessageDigest.getInstance("SHA-256").digest(octets).joinToString("") { "%02x".format(it) }

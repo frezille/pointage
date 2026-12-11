@@ -7,6 +7,7 @@
 - Appli Android (`android/`, debug) : rejoindre par lien ou code, liste des chantiers (création par le responsable), fil du chantier, saisie et correction d'une journée, semaine. Messages et photos plus tard.
 - Type `message.texte` : message dans le fil d'un chantier ouvert, émis par un responsable ou un technicien.
 - Appli Android : messages dans le fil, clôture et réouverture d'un chantier, onglet Équipe (membres, invitation partagée depuis le téléphone).
+- Photos dans le fil : type `message.photo` (référence au fichier par son SHA-256, 5 Mo au plus), routes du nœud `PUT /api/fichiers/{hash}` et `GET /api/fichiers/{hash}` (en-tête `x-pointage-auth` signé sur « METHODE /api/fichiers/{hash} ts », hash vérifié, écriture atomique dans `<donnees>/fichiers/`), appli Android : sélecteur de photo, réduction JPEG 1600 px, vignette et plein écran, envoi et téléchargement à la synchro.
 - Pont UniFFI `pointage-ffi` (`ffi/`) ; le cœur sait rejoindre une entreprise par le nœud, recevoir l'historique, suivre les envois confirmés et calculer les journées effectives.
 
 ### Ajouté (ADR 0003)
