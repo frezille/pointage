@@ -45,7 +45,9 @@ fun synchroniserEtNotifier(contexte: Context) {
 }
 
 object Notifications {
-    private const val CANAL = "messages"
+    // Android ne change pas l'importance d'un canal existant : nouvel id, l'ancien est supprimé.
+    private const val CANAL = "messages_v2"
+    private const val ANCIEN_CANAL = "messages"
     private const val NOTIFICATION = 1
 
     /** Vrai tant que l'écran est visible : il synchronise lui-même, une notification ferait doublon. */
@@ -60,8 +62,13 @@ object Notifications {
     fun afficher(c: Context, appareil: Appareil, nouveaux: List<JSONObject>) {
         if (!autorisees(c)) return
         val gestionnaire = c.getSystemService(NotificationManager::class.java)
+        gestionnaire.deleteNotificationChannel(ANCIEN_CANAL)
+        // Importance haute : bandeau en haut de l'écran, son et vibration.
         gestionnaire.createNotificationChannel(
-            NotificationChannel(CANAL, "Messages", NotificationManager.IMPORTANCE_DEFAULT),
+            NotificationChannel(CANAL, "Messages", NotificationManager.IMPORTANCE_HIGH).apply {
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0, 250, 150, 250)
+            },
         )
         val tous = evenements(appareil)
         val noms = appareil.membres().associate { it.cle to it.nom }
