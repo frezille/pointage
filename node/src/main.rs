@@ -20,6 +20,8 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 use tokio::sync::Mutex;
 use tower_http::services::ServeDir;
 
+mod boite;
+
 type Etat = Arc<Mutex<Journal>>;
 
 /// Empreinte des fichiers de l'appli servis, calculée au démarrage. L'appli
@@ -84,6 +86,10 @@ async fn main() {
     let args: Vec<String> = std::env::args().collect();
     let donnees = PathBuf::from(arg(&args, "--donnees").unwrap_or_else(|| "./donnees".into()));
     std::fs::create_dir_all(&donnees).expect("création du dossier de données");
+    // Boîte aux lettres (ADR 0006) : ni journal ni clé de nœud, juste des octets chiffrés.
+    if args.iter().any(|a| a == "serve") && args.iter().any(|a| a == "--boite") {
+        return servir_boite(&donnees, arg(&args, "--adresse")).await;
+    }
     let j = Journal::ouvrir(&donnees).expect("ouverture du journal");
 
     let commande = args
@@ -143,11 +149,24 @@ async fn main() {
                 "Usage : pointage-noeud [--donnees DIR] <commande>\n\
                  \x20 verifier                              revérifie tout le journal\n\
                  \x20 sauvegarde --vers DIR                 copie cohérente du journal + clé du nœud\n\
-                 \x20 serve [--adresse 127.0.0.1:8080] [--web ./web]"
+                 \x20 serve [--adresse 127.0.0.1:8080] [--web ./web]\n\
+                 \x20 serve --boite [--adresse 127.0.0.1:8080]  boîte aux lettres chiffrée seule"
             );
             std::process::exit(2);
         }
     }
+}
+
+async fn servir_boite(donnees: &std::path::Path, adresse: Option<String>) {
+    let adresse = adresse.unwrap_or_else(|| "127.0.0.1:8080".into());
+    let b = pointage_core::boite::Boite::ouvrir(&donnees.join("boite.sqlite"))
+        .expect("ouverture de la boîte");
+    let app = boite::routes(b).layer(middleware::from_fn(journaliser));
+    let l = tokio::net::TcpListener::bind(&adresse).await.expect("bind");
+    log(format_args!(
+        "boîte aux lettres en écoute sur http://{adresse}"
+    ));
+    axum::serve(l, app).await.unwrap();
 }
 
 // ---------- logs de diagnostic ----------

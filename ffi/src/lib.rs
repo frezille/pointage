@@ -2,8 +2,9 @@
 //! Kotlin ; ici : identité de l'appareil, journal local, signatures, calculs.
 //! Les événements passent en JSON (org.json est fourni par Android).
 
+use pointage_core::boite;
 use pointage_core::heures;
-use pointage_core::journal::Journal;
+use pointage_core::journal::{self, Journal};
 use std::sync::{Arc, Mutex};
 
 uniffi::setup_scaffolding!();
@@ -33,6 +34,21 @@ type R<T> = Result<T, ErreurPointage>;
 pub struct Envoi {
     pub charge: String,
     pub sig: String,
+}
+
+/// Un événement scellé pour la boîte aux lettres, avec son hash (pour `marquer_depose`).
+#[derive(uniffi::Record)]
+pub struct Enveloppe {
+    pub hash: String,
+    pub octets: Vec<u8>,
+}
+
+/// Bilan d'une lecture de boîte : enveloppes nouvelles, déjà connues, refusées.
+#[derive(uniffi::Record)]
+pub struct Reception {
+    pub nouvelles: u32,
+    pub connues: u32,
+    pub refusees: u32,
 }
 
 #[derive(uniffi::Record)]
@@ -166,6 +182,70 @@ impl Appareil {
             .into_iter()
             .map(|(charge, sig)| Envoi { charge, sig })
             .collect())
+    }
+
+    /// Clé de l'entreprise (32 octets), si cet appareil la connaît (ADR 0006).
+    pub fn cle_entreprise(&self) -> R<Option<Vec<u8>>> {
+        Ok(self.j().cle_entreprise()?)
+    }
+
+    /// Appareil qui rejoint : range la clé lue dans le lien d'invitation.
+    pub fn adopter_cle(&self, cle: Vec<u8>) -> R<()> {
+        Ok(self.j().adopter_cle(&cle)?)
+    }
+
+    /// Identifiant de la boîte aux lettres de l'entreprise (vide sans clé).
+    pub fn id_boite(&self) -> R<Option<String>> {
+        Ok(self.j().cle_entreprise()?.map(|c| boite::id_boite(&c)))
+    }
+
+    /// Jeton de dépôt et de lecture de la boîte (vide sans clé).
+    pub fn jeton_boite(&self) -> R<Option<String>> {
+        Ok(self.j().cle_entreprise()?.map(|c| boite::jeton_boite(&c)))
+    }
+
+    /// Événements pas encore déposés, déjà chiffrés, dans l'ordre du journal.
+    pub fn a_deposer(&self) -> R<Vec<Enveloppe>> {
+        Ok(self
+            .j()
+            .a_deposer()?
+            .into_iter()
+            .map(|(hash, octets)| Enveloppe { hash, octets })
+            .collect())
+    }
+
+    pub fn marquer_depose(&self, hash: String) -> R<()> {
+        Ok(self.j().marquer_depose(&hash)?)
+    }
+
+    /// Ouvre des enveloppes lues dans la boîte et les admet une à une. Une
+    /// enveloppe connue ou refusée ne bloque pas les suivantes.
+    pub fn recevoir_enveloppes(&self, lot: Vec<Vec<u8>>) -> R<Reception> {
+        let mut j = self.j();
+        let mut r = Reception {
+            nouvelles: 0,
+            connues: 0,
+            refusees: 0,
+        };
+        for octets in lot {
+            match j.recevoir_enveloppe(&octets)? {
+                journal::Reception::Nouvelle => r.nouvelles += 1,
+                journal::Reception::Connue => r.connues += 1,
+                journal::Reception::Refusee => r.refusees += 1,
+            }
+        }
+        j.reessayer_en_attente()?;
+        Ok(r)
+    }
+
+    /// Événements reçus de la boîte mais pas encore admissibles.
+    pub fn en_attente(&self) -> R<u32> {
+        Ok(self.j().en_attente()?)
+    }
+
+    /// Sans nœud : écrit l'adhésion de cet appareil une fois l'historique reçu.
+    pub fn adherer(&self, code: String, nom: String) -> R<()> {
+        Ok(self.j().adherer(&code, &nom)?)
     }
 
     pub fn entete_auth(&self, quoi: String) -> String {

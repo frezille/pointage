@@ -54,7 +54,10 @@ fun Equipe(etat: Etat) {
                     Text("Inviter")
                 }
                 SectionNoeud(etat)
+                SectionBoite(etat)
             }
+            val attente = etat.appareil.enAttente().toInt()
+            if (attente > 0) Text("$attente en attente", style = MaterialTheme.typography.bodySmall)
             LazyColumn {
                 items(membres, key = { it.cle }) { m ->
                     Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), horizontalArrangement = Arrangement.SpaceBetween) {
@@ -67,6 +70,22 @@ fun Equipe(etat: Etat) {
         }
     }
     if (invitation) DialogueInvitation(etat, lien, { lien = it }) { invitation = false; lien = null }
+}
+
+/** Boîte aux lettres chiffrée (ADR 0006) : synchro sans nœud, le serveur ne lit rien. */
+@Composable
+private fun SectionBoite(etat: Etat) {
+    var adresse by remember { mutableStateOf(etat.boite ?: "") }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Boîte aux lettres")
+        OutlinedTextField(
+            adresse, { adresse = it }, Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text("Adresse de la boîte") }, placeholder = { Text("https://exemple.fr") },
+        )
+        OutlinedButton({ etat.reglerBoite(adresse) }, Modifier.fillMaxWidth(), enabled = !etat.occupe) {
+            Text("Enregistrer")
+        }
+    }
 }
 
 /** Relier un nœud : son code d'invitation (POINTAGE_INVITATION) et son adresse. */

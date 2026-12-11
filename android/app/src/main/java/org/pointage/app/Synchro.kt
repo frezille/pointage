@@ -23,8 +23,35 @@ class Synchro(
     private val dossier: File,
 ) {
 
-    /** Envoie les événements propres non confirmés, puis reçoit la suite. Sans nœud : rien, sans erreur. */
+    /**
+     * Synchronise avec le nœud et avec la boîte aux lettres, chacun s'il est configuré.
+     * Si les deux échouent, la première erreur remonte ; sans rien de configuré : rien, sans erreur.
+     */
     fun lancer() {
+        val erreurs = listOf(::viaNoeud, ::viaBoite).mapNotNull { runCatching(it).exceptionOrNull() }
+        erreurs.firstOrNull()?.let { throw it }
+    }
+
+    /** Dépose les événements pas encore déposés, puis lit la suite depuis le dernier rang. */
+    fun viaBoite() {
+        val adresse = prefs.getString("boite", null) ?: return
+        val id = appareil.idBoite() ?: return
+        val b = Boite(adresse, id, appareil.jetonBoite() ?: return)
+        for (e in appareil.aDeposer()) {
+            b.deposer(e.octets)
+            appareil.marquerDepose(e.hash)
+        }
+        // Par pages : le serveur rend au plus 500 enveloppes à la fois.
+        while (true) {
+            val page = b.lire(prefs.getLong("rang_boite", 0))
+            if (page.isEmpty()) break
+            appareil.recevoirEnveloppes(page.map { it.second })
+            prefs.edit().putLong("rang_boite", page.maxOf { it.first }).apply()
+        }
+    }
+
+    /** Envoie les événements propres non confirmés au nœud, puis reçoit la suite. */
+    private fun viaNoeud() {
         val r = Reseau(prefs.getString("noeud", null) ?: return)
         val envoi = appareil.aEnvoyer()
         if (envoi.isNotEmpty()) {

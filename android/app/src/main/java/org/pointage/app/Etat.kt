@@ -35,6 +35,8 @@ class Etat(app: Application) : AndroidViewModel(app) {
 
     var noeud by mutableStateOf(prefs.getString("noeud", null))
         private set
+    var boite by mutableStateOf(prefs.getString("boite", null))
+        private set
     var role by mutableStateOf(appareil.role())
         private set
     var entreprise by mutableStateOf(appareil.entreprise())
@@ -55,7 +57,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
         // Adhésion interrompue : la genèse attendue est gardée dans les réglages.
         prefs.getString("entreprise_attendue", null)?.let { appareil.attendreEntreprise(it) }
         recharger()
-        if (noeud != null) {
+        if (noeud != null || boite != null) {
             Synchro.planifier(app)
             synchroniser()
         }
@@ -90,8 +92,10 @@ class Etat(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) {
             val inv = lireInvitation(lien)
             val base = adresse.ifBlank { inv.noeud ?: "" }.trim()
-            require(base.isNotEmpty()) { "Adresse du nœud requise." }
+            require(base.isNotEmpty()) { "Adresse requise." }
             require(inv.code.isNotBlank()) { "Code d'invitation requis." }
+            inv.cle?.let { appareil.adopterCle(it) }
+            if (inv.boite) return@withContext rejoindreParBoite(inv, base, prenom)
             val r = Reseau(base)
             val id = inv.entreprise ?: JSONObject(r.get("/api/info")).optString("id_entreprise").ifEmpty { null }
             requireNotNull(id) { "Ce nœud n'a pas encore d'entreprise." }
@@ -104,6 +108,22 @@ class Etat(app: Application) : AndroidViewModel(app) {
             prefs.edit().remove("entreprise_attendue").apply()
             withContext(Dispatchers.Main) { noeud = base; Synchro.planifier(getApplication()) }
         }
+    }
+
+    /**
+     * Rejoindre sans nœud (ADR 0006) : la clé du lien ouvre la boîte, l'historique
+     * en vient, puis l'adhésion signée y est déposée.
+     */
+    private suspend fun rejoindreParBoite(inv: Invitation, base: String, prenom: String) {
+        val id = requireNotNull(inv.entreprise) { "Lien d'invitation incomplet." }
+        require(inv.cle != null) { "Ce lien ne contient pas la clé de l'entreprise." }
+        appareil.attendreEntreprise(id)
+        prefs.edit().putString("entreprise_attendue", id).putString("boite", base).apply()
+        synchro.viaBoite()
+        appareil.adherer(inv.code, prenom)
+        synchro.viaBoite()
+        prefs.edit().remove("entreprise_attendue").apply()
+        withContext(Dispatchers.Main) { boite = base; Synchro.planifier(getApplication()) }
     }
 
     fun synchroniser() = lancer { withContext(Dispatchers.IO) { synchro.lancer() } }
@@ -119,6 +139,17 @@ class Etat(app: Application) : AndroidViewModel(app) {
         prefs.edit().putString("noeud", base.ifEmpty { null }).apply()
         noeud = base.ifEmpty { null }
         if (noeud != null) {
+            Synchro.planifier(getApplication())
+            synchroniser()
+        }
+    }
+
+    /** Adresse de la boîte aux lettres (onglet Équipe) : enregistrée, puis première synchro. */
+    fun reglerBoite(adresse: String) {
+        val base = adresse.trim().trimEnd('/')
+        prefs.edit().putString("boite", base.ifEmpty { null }).apply()
+        boite = base.ifEmpty { null }
+        if (boite != null) {
             Synchro.planifier(getApplication())
             synchroniser()
         }
@@ -158,12 +189,15 @@ class Etat(app: Application) : AndroidViewModel(app) {
      * ne circule que dans le lien, valable 72 h.
      */
     fun inviter(role: String, lien: (String) -> Unit) {
-        val base = noeud
+        // Sans nœud, l'hôte du lien est la boîte (b=1). La clé n'est que dans le fragment (#).
+        val base = noeud ?: boite
         if (base == null) {
-            message = "Invitation impossible : configure d'abord le nœud."
+            message = "Invitation impossible : configure d'abord le nœud ou la boîte."
             return
         }
-        inviterAvec(role) { code, id -> lien("$base/#rejoindre=$code&e=$id&v=2") }
+        val cle = appareil.cleEntreprise()?.let { "&k=${cleEnBase64(it)}" } ?: ""
+        val genre = if (noeud == null) "&b=1" else ""
+        inviterAvec(role) { code, id -> lien("$base/#rejoindre=$code&e=$id$cle$genre&v=2") }
     }
 
     /** Invitation « noeud » : seul le code est utile, il va dans POINTAGE_INVITATION du nœud. */

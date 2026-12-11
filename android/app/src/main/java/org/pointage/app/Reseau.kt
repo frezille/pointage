@@ -22,6 +22,11 @@ class Reseau(adresse: String) {
     fun getOctets(chemin: String, entetes: Map<String, String>): ByteArray =
         appelOctets("GET", chemin, null, entetes)
 
+    /** Dépose des octets bruts (enveloppe de boîte) ; renvoie la réponse en texte. */
+    fun postOctets(chemin: String, corps: ByteArray, entetes: Map<String, String>): String =
+        appelOctets("POST", chemin, corps, entetes + ("content-type" to "application/octet-stream"))
+            .toString(Charsets.UTF_8)
+
     private fun appel(methode: String, chemin: String, corps: String?, entetes: Map<String, String>): String =
         appelOctets(methode, chemin, corps?.toByteArray(), entetes).toString(Charsets.UTF_8)
 
@@ -50,8 +55,21 @@ class Reseau(adresse: String) {
     }
 }
 
-/** Lien d'invitation (ADR 0001, 0002) : https://hôte#rejoindre=CODE&e=ID&v=2 */
-data class Invitation(val noeud: String?, val code: String, val entreprise: String?)
+/**
+ * Lien d'invitation (ADR 0001, 0002, 0006) : https://hôte#rejoindre=CODE&e=ID&k=CLÉ&b=1&v=2
+ * Tout est dans le fragment (#), que le client HTTP ne transmet jamais au serveur :
+ * la clé de l'entreprise (k, base64url sans padding) ne quitte pas les téléphones.
+ * b=1 : l'hôte est une boîte aux lettres, pas un nœud.
+ */
+data class Invitation(
+    val noeud: String?,
+    val code: String,
+    val entreprise: String?,
+    val cle: ByteArray? = null,
+    val boite: Boolean = false,
+)
+
+fun cleEnBase64(cle: ByteArray): String = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(cle)
 
 fun lireInvitation(texte: String): Invitation {
     val t = texte.trim()
@@ -66,5 +84,26 @@ fun lireInvitation(texte: String): Invitation {
         if (u.scheme == null || u.host == null) null
         else "${u.scheme}://${u.host}${if (u.port > 0) ":${u.port}" else ""}"
     }
-    return Invitation(noeud, params["rejoindre"] ?: "", params["e"])
+    val cle = params["k"]?.let { runCatching { java.util.Base64.getUrlDecoder().decode(it) }.getOrNull() }
+        ?.takeIf { it.size == 32 }
+    return Invitation(noeud, params["rejoindre"] ?: "", params["e"], cle, params["b"] == "1")
+}
+
+/** Client de la boîte aux lettres (ADR 0006) : dépôt et lecture d'enveloppes chiffrées. */
+class Boite(adresse: String, private val id: String, private val jeton: String) {
+    private val r = Reseau(adresse)
+    private val entetes get() = mapOf("x-pointage-jeton" to jeton)
+
+    fun deposer(octets: ByteArray) {
+        r.postOctets("/boite/$id", octets, entetes)
+    }
+
+    /** Enveloppes de rang supérieur à `depuis`, avec leur rang (hexadécimal côté serveur). */
+    fun lire(depuis: Long): List<Pair<Long, ByteArray>> {
+        val tab = org.json.JSONObject(r.get("/boite/$id?depuis=$depuis", entetes)).getJSONArray("enveloppes")
+        return (0 until tab.length()).map {
+            val e = tab.getJSONObject(it)
+            e.getLong("rang") to e.getString("enveloppe").chunked(2).map { h -> h.toInt(16).toByte() }.toByteArray()
+        }
+    }
 }

@@ -65,6 +65,10 @@ Une fois l'appareil inscrit, « Ajouter à l'écran d'accueil » installe l'appl
 
 **Proxy d'authentification devant le nœud** : quand sa session expire, l'appli affiche « Session expirée : recharge la page ». Le pointage continue hors ligne en attendant.
 
+### Boîte aux lettres (sans nœud)
+
+`pointage-noeud --donnees /donnees serve --boite --adresse 127.0.0.1:8080` lance seulement la boîte aux lettres : elle stocke des enveloppes chiffrées (`/donnees/boite.sqlite`) qu'elle ne peut pas lire, sans journal ni clé de nœud. Comme le nœud, elle s'expose derrière un proxy ou un tunnel HTTPS choisi par l'installateur, et l'appli y accède par une adresse du type `https://exemple.fr`. Dans l'appli : onglet Équipe, « Boîte aux lettres ». Le lien d'invitation porte la clé de l'entreprise dans son fragment (`#`), qui n'est jamais envoyé au serveur. Format et routes : `docs/boite.md`.
+
 ### Variante VPS sans Docker
 
 `deploiement/Caddyfile` et `deploiement/pointage-noeud.service` servent au cas d'un VPS avec Caddy et systemd : `cargo build --release -p pointage-noeud` à la racine du dépôt, puis lancer `target/release/pointage-noeud` avec `--donnees /var/lib/pointage serve --web ./web`.

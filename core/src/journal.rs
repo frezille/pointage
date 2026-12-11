@@ -23,7 +23,7 @@ pub fn now_ms() -> i64 {
         .as_millis() as i64
 }
 
-fn aleatoire<const N: usize>() -> [u8; N] {
+pub(crate) fn aleatoire<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
     std::fs::File::open("/dev/urandom")
         .and_then(|mut f| f.read_exact(&mut b))
@@ -113,6 +113,7 @@ pub struct Journal {
 }
 
 mod appareil;
+pub use appareil::Reception;
 
 /// Versions de format admises pour un nouvel événement. La v1 (entreprise et
 /// membres signés par le nœud) reste lisible par `verifier_tout`.
@@ -178,7 +179,27 @@ impl Journal {
              CREATE TRIGGER IF NOT EXISTS pas_de_suppr BEFORE DELETE ON evenements
                BEGIN SELECT RAISE(ABORT, 'journal en ajout seul'); END;
              -- Sur un appareil : événements propres que le nœud a confirmés (ADR 0005).
-             CREATE TABLE IF NOT EXISTS confirmes (hash TEXT PRIMARY KEY);",
+             CREATE TABLE IF NOT EXISTS confirmes (hash TEXT PRIMARY KEY);
+             -- Boîte aux lettres (ADR 0006) : clé de l'entreprise par époque, et
+             -- événements déjà déposés. Ajout seul. Jamais dans le journal d'événements.
+             CREATE TABLE IF NOT EXISTS cles (epoque INTEGER PRIMARY KEY, cle BLOB NOT NULL);
+             CREATE TABLE IF NOT EXISTS deposes (hash TEXT PRIMARY KEY);
+             -- Enveloppes ouvertes mais pas encore admissibles (prédécesseur ou canal
+             -- manquant). Ajout seul : « en attente » = ce qui n'est pas encore au journal.
+             CREATE TABLE IF NOT EXISTS en_attente (
+               hash TEXT PRIMARY KEY, charge TEXT NOT NULL, sig TEXT NOT NULL);
+             CREATE TRIGGER IF NOT EXISTS attente_pas_de_modif BEFORE UPDATE ON en_attente
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
+             CREATE TRIGGER IF NOT EXISTS attente_pas_de_suppr BEFORE DELETE ON en_attente
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
+             CREATE TRIGGER IF NOT EXISTS cles_pas_de_modif BEFORE UPDATE ON cles
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
+             CREATE TRIGGER IF NOT EXISTS cles_pas_de_suppr BEFORE DELETE ON cles
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
+             CREATE TRIGGER IF NOT EXISTS deposes_pas_de_modif BEFORE UPDATE ON deposes
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
+             CREATE TRIGGER IF NOT EXISTS deposes_pas_de_suppr BEFORE DELETE ON deposes
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;",
         )
         .map_err(|e| e.to_string())?;
         Ok(Self {

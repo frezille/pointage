@@ -5,6 +5,9 @@
 ### Décisions
 - ADR 0006 (accepté) : synchronisation sans nœud par une boîte aux lettres qui ne stocke que des événements chiffrés par une clé de l'entreprise.
 
+### Ajouté (ADR 0006)
+- Boîte aux lettres chiffrée : enveloppes XChaCha20-Poly1305 (crate `chacha20poly1305` 0.11), clé d'entreprise créée sur l'appareil et transmise dans le lien d'invitation (fragment `k`), `serve --boite` du nœud (`POST/GET /boite/{id}`, stockage `boite.sqlite` en ajout seul), synchro Android par boîte (dépôt, lecture, rejoindre sans nœud), pont UniFFI. Format et routes : docs/boite.md.
+
 ### Ajouté (ADR 0005)
 - Appli Android : mode autonome (création de l'entreprise sur le téléphone, `Appareil.creer_entreprise`), section Nœud dans Équipe (invitation rôle nœud, adresse, synchro), scan et affichage de QR (zxing-android-embedded 4.3.0, sans Google Play), synchro périodique en arrière-plan (WorkManager 2.12.0). `busy_timeout` SQLite de 5 s dans le cœur.
 - Appli Android (`android/`, debug) : rejoindre par lien ou code, liste des chantiers (création par le responsable), fil du chantier, saisie et correction d'une journée, semaine. Messages et photos plus tard.
