@@ -120,6 +120,8 @@ pub enum ErreurBoite {
     IdInvalide,
     JetonRefuse,
     EnveloppeInvalide,
+    /// Le plafond de stockage du serveur est atteint.
+    Pleine,
     Interne,
 }
 
@@ -130,6 +132,7 @@ impl ErreurBoite {
             Self::IdInvalide => "identifiant de boîte invalide",
             Self::JetonRefuse => "jeton refusé",
             Self::EnveloppeInvalide => "enveloppe invalide",
+            Self::Pleine => "boîte aux lettres pleine",
             Self::Interne => "erreur interne",
         }
     }
@@ -145,7 +148,13 @@ impl From<rusqlite::Error> for ErreurBoite {
 /// SHA-256 du jeton de chaque boîte, et des octets qu'il ne peut pas lire.
 pub struct Boite {
     db: Mutex<Connection>,
+    /// Taille maximale de la base, en octets : sans quota par boîte, c'est ce
+    /// qui empêche un serveur public de remplir le disque.
+    plafond: u64,
 }
+
+/// Plafond par défaut de la base des boîtes : 1 Gio.
+pub const PLAFOND_DEFAUT: u64 = 1024 * 1024 * 1024;
 
 /// Comparaison en temps constant de deux SHA-256 (hex ou octets de même longueur).
 fn egaux(a: &[u8], b: &[u8]) -> bool {
@@ -173,7 +182,23 @@ impl Boite {
                BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;",
         )
         .map_err(|e| e.to_string())?;
-        Ok(Self { db: Mutex::new(db) })
+        Ok(Self {
+            db: Mutex::new(db),
+            plafond: PLAFOND_DEFAUT,
+        })
+    }
+
+    pub fn avec_plafond(mut self, octets: u64) -> Self {
+        self.plafond = octets;
+        self
+    }
+
+    /// Taille occupée par la base (pages utilisées), en octets.
+    fn taille(db: &Connection) -> Result<u64, ErreurBoite> {
+        let pages: i64 = db.query_row("PRAGMA page_count", [], |r| r.get(0))?;
+        let libres: i64 = db.query_row("PRAGMA freelist_count", [], |r| r.get(0))?;
+        let page: i64 = db.query_row("PRAGMA page_size", [], |r| r.get(0))?;
+        Ok(((pages - libres).max(0) * page) as u64)
     }
 
     /// Vérifie le jeton d'une boîte. Si `fixer`, le premier dépôt fixe le jeton.
@@ -211,6 +236,9 @@ impl Boite {
             return Err(ErreurBoite::EnveloppeInvalide);
         }
         let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        if Self::taille(&db)? + octets.len() as u64 > self.plafond {
+            return Err(ErreurBoite::Pleine);
+        }
         db.execute_batch("BEGIN IMMEDIATE")?;
         let r = (|| {
             Self::controler(&db, id, jeton, true)?;
@@ -384,6 +412,23 @@ mod tests {
         );
         // Un dépôt refusé n'a rien écrit, et ne vole pas une boîte inconnue.
         assert_eq!(b.lire(&id, &jeton, 0).unwrap().len(), 1);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn plafond_de_stockage_refuse_les_depots() {
+        let (b, d) = boite_temp();
+        let b = b.avec_plafond(200 * 1024);
+        let (id, jeton) = (id_boite(&cle(1)), jeton_boite(&cle(1)));
+        let e = sceller(&cle(1), 0, &"x".repeat(50_000), "b").unwrap();
+        let mut acceptes = 0;
+        while b.deposer(&id, &jeton, &e).is_ok() {
+            acceptes += 1;
+            assert!(acceptes < 10, "le plafond doit finir par refuser");
+        }
+        assert!(acceptes >= 1);
+        assert_eq!(b.deposer(&id, &jeton, &e), Err(ErreurBoite::Pleine));
+        assert_eq!(b.lire(&id, &jeton, 0).unwrap().len(), acceptes);
         std::fs::remove_dir_all(d).unwrap();
     }
 

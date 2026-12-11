@@ -159,12 +159,19 @@ async fn main() {
 
 async fn servir_boite(donnees: &std::path::Path, adresse: Option<String>) {
     let adresse = adresse.unwrap_or_else(|| "127.0.0.1:8080".into());
+    // POINTAGE_BOITE_MAX_MO : plafond de la base (1024 Mo par défaut).
+    let plafond = std::env::var("POINTAGE_BOITE_MAX_MO")
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .map_or(pointage_core::boite::PLAFOND_DEFAUT, |mo| mo * 1024 * 1024);
     let b = pointage_core::boite::Boite::ouvrir(&donnees.join("boite.sqlite"))
-        .expect("ouverture de la boîte");
+        .expect("ouverture de la boîte")
+        .avec_plafond(plafond);
     let app = boite::routes(b).layer(middleware::from_fn(journaliser));
     let l = tokio::net::TcpListener::bind(&adresse).await.expect("bind");
     log(format_args!(
-        "boîte aux lettres en écoute sur http://{adresse}"
+        "boîte aux lettres en écoute sur http://{adresse}, plafond {} Mo",
+        plafond / 1024 / 1024
     ));
     axum::serve(l, app).await.unwrap();
 }

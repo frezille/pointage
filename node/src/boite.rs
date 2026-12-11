@@ -25,6 +25,7 @@ impl From<ErreurBoite> for Erreur {
         let code = match e {
             ErreurBoite::IdInvalide | ErreurBoite::EnveloppeInvalide => StatusCode::BAD_REQUEST,
             ErreurBoite::JetonRefuse => StatusCode::UNAUTHORIZED,
+            ErreurBoite::Pleine => StatusCode::INSUFFICIENT_STORAGE,
             ErreurBoite::Interne => StatusCode::INTERNAL_SERVER_ERROR,
         };
         Erreur(code, e.message())
