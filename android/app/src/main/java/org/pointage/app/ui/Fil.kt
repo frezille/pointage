@@ -17,6 +17,12 @@ import androidx.compose.foundation.layout.fillMaxWidth as pleine
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.width
@@ -67,6 +73,9 @@ fun Fil(etat: Etat, canal: String) {
     var choix by remember { mutableStateOf<Journee?>(null) }
     val liste = rememberLazyListState()
     LaunchedEffect(evs.size) { if (evs.isNotEmpty()) liste.scrollToItem(evs.size - 1) }
+    // Le clavier s'ouvre : on garde le dernier message visible.
+    val clavier = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    LaunchedEffect(clavier) { if (clavier && evs.isNotEmpty()) liste.scrollToItem(maxOf(0, liste.layoutInfo.totalItemsCount - 1)) }
     Scaffold(
         topBar = { BarreHaute(chantier?.client ?: "Chantier", chantier?.detail, { etat.vue = Vue.Chantiers }, etat) {
             if (etat.role == "responsable" && chantier != null) {
@@ -76,7 +85,7 @@ fun Fil(etat: Etat, canal: String) {
                 }
             }
         } },
-        bottomBar = { if (chantier?.clos == false) BarreSaisie(etat, canal) else Text("Chantier clôturé.", Modifier.padding(16.dp)) },
+        bottomBar = { if (chantier?.clos == false) BarreSaisie(etat, canal) else Text("Chantier clôturé.", Modifier.navigationBarsPadding().padding(16.dp)) },
     ) { p ->
         LazyColumn(
             Modifier.padding(p).fillMaxWidth().background(couleursFil().fond),
@@ -112,7 +121,10 @@ private fun BarreSaisie(etat: Etat, canal: String) {
         androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia(),
     ) { uri -> if (uri != null) etat.envoyerPhoto(canal, uri) }
     Row(
-        Modifier.fillMaxWidth().background(couleursFil().saisie).navigationBarsPadding().padding(8.dp),
+        Modifier.fillMaxWidth().background(couleursFil().saisie)
+            // Clavier ouvert : la barre remonte au-dessus ; sinon, au-dessus de la barre de navigation.
+            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+            .padding(8.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
