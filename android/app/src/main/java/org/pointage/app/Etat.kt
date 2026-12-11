@@ -46,6 +46,8 @@ class Etat(app: Application) : AndroidViewModel(app) {
         private set
     var evenements by mutableStateOf<List<JSONObject>>(emptyList())
         private set
+    /** Hash de mes événements déjà partis (nœud ou boîte). */
+    var envoyes by mutableStateOf<Set<String>>(emptySet())
     var noms by mutableStateOf<Map<String, String>>(emptyMap())
         private set
     var message by mutableStateOf<String?>(null)
@@ -95,6 +97,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
     private fun recharger() {
         val tab = JSONArray(appareil.evenementsJson())
         evenements = (0 until tab.length()).map { tab.getJSONObject(it) }
+        envoyes = appareil.statutsEnvoi().toSet()
         noms = appareil.membres().associate { it.cle to it.nom }
         role = appareil.role()
         entreprise = appareil.entreprise()

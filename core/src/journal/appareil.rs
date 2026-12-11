@@ -272,6 +272,21 @@ impl Journal {
             .map_err(|e| e.to_string())
     }
 
+    /// Mes événements partis quelque part : confirmés par le nœud ou déposés dans la boîte.
+    pub fn envoyes(&self) -> Result<Vec<String>, String> {
+        let mut st = self
+            .db
+            .prepare(
+                "SELECT hash FROM evenements WHERE auteur=?1
+                 AND (hash IN (SELECT hash FROM confirmes) OR hash IN (SELECT hash FROM deposes))",
+            )
+            .map_err(|e| e.to_string())?;
+        st.query_map([self.cle_publique()], |r| r.get(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())
+    }
+
     /// En-tête X-Pointage-Auth pour une requête de lecture : voir `authentifier`.
     pub fn entete_auth(&self, quoi: &str) -> String {
         let t = now_ms();
@@ -364,8 +379,10 @@ mod tests {
         assert_eq!(envoi.len(), 1);
         let r = noeud.ajouter(&envoi[0].0, &envoi[0].1).unwrap();
         assert_eq!(r["hash"], hj.as_str());
+        assert!(!tel.envoyes().unwrap().contains(&hj), "pas encore parti");
         tel.confirmer(&hj).unwrap();
         assert!(tel.a_envoyer().unwrap().is_empty());
+        assert!(tel.envoyes().unwrap().contains(&hj));
         // Réception à nouveau : rien ne casse, rien ne se duplique.
         tel.recevoir(&lot(&noeud)).unwrap();
         assert_eq!(tel.verifier_tout().unwrap(), noeud.verifier_tout().unwrap());
@@ -501,6 +518,7 @@ mod tests {
         };
         deposer(&alice, &mut boite);
         assert_eq!(boite.len(), 4);
+        assert_eq!(alice.envoyes().unwrap().len(), 4, "déposés = envoyés");
         assert!(alice.a_deposer().unwrap().is_empty());
 
         let (mut bob, d2) = journal_vierge();

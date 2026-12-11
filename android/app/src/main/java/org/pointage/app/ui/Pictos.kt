@@ -26,5 +26,6 @@ object Pictos {
     val envoyer = trait("M4 12l16-8-6 16-3-7z")
     val equipe = trait("M9 11a3.5 3.5 0 1 0 0.01 0M2.5 20c0-3.5 3-5.5 6.5-5.5s6.5 2 6.5 5.5M17 8a3 3 0 0 1 0 6M18.5 15c2 .6 3 2.3 3 5")
     val photo = trait("M4 7h4l2-3h4l2 3h4v13H4zM12 10a3.5 3.5 0 1 0 0.01 0")
+    val coche = trait("M5 12.5l4.5 4.5L19 7.5")
     val synchro = trait("M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5")
 }

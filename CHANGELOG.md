@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### Ajouté (fil en bulles)
+- Appli Android : heure (et date si pas aujourd'hui) affichée au toucher d'une bulle, séparateurs de jour (Aujourd'hui, Hier), nom de l'auteur hors de la bulle et seulement au changement d'auteur, statut de mes événements (horloge en attente, coche envoyé : confirmé par le nœud ou déposé dans la boîte). Appui long sur une carte de pointage : corriger ou annuler. Cœur : `Journal::envoyes`, pont : `statuts_envoi`. Pas de « reçu par les autres » (demanderait un accusé dans le journal).
+
 ### Décisions
 - Correctifs : plantage de l'appli au démarrage (ViewModel créé dans un snapshot Compose en lecture seule), erreur « Mutex.lock » sur l'écran Chantiers (verrou initialisé après la première synchro), notifications de messages en bandeau avec son et vibration, l'appui sur une notification ouvre le fil du chantier.
 - Appli : synchro automatique quand l'appli est visible (10 s sur un fil ouvert, 30 s ailleurs, et au retour au premier plan) ; l'invitation affiche le rôle choisi.

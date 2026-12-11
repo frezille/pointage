@@ -191,6 +191,11 @@ impl Appareil {
             .collect())
     }
 
+    /// Hash de mes événements déjà confirmés par le nœud ou déposés dans la boîte.
+    pub fn statuts_envoi(&self) -> R<Vec<String>> {
+        Ok(self.j().envoyes()?)
+    }
+
     /// Clé de l'entreprise (32 octets), si cet appareil la connaît (ADR 0006).
     pub fn cle_entreprise(&self) -> R<Option<Vec<u8>>> {
         Ok(self.j().cle_entreprise()?)
