@@ -9,6 +9,8 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -126,7 +128,26 @@ class Etat(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.Main) { boite = base; Synchro.planifier(getApplication()) }
     }
 
-    fun synchroniser() = lancer { withContext(Dispatchers.IO) { synchro.lancer() } }
+    /** Une seule synchro à la fois, qu'elle vienne du bouton ou de la boucle de premier plan. */
+    private val verrou = Mutex()
+
+    fun synchroniser() = lancer { withContext(Dispatchers.IO) { verrou.withLock { synchro.lancer() } } }
+
+    /**
+     * Synchro de premier plan, appelée en boucle par MainActivity : sans indicateur,
+     * et une erreur réseau passagère n'est pas affichée (le bouton ↻ la montre).
+     */
+    suspend fun synchroDiscrete() {
+        if (noeud == null && boite == null) return
+        if (!verrou.tryLock()) return
+        try {
+            withContext(Dispatchers.IO) { synchro.lancer() }
+            recharger()
+        } catch (_: Exception) {
+        } finally {
+            verrou.unlock()
+        }
+    }
 
     /** Mode autonome : l'entreprise naît sur cet appareil, sans nœud. */
     fun creer(entreprise: String, prenom: String) = lancer {

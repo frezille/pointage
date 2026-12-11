@@ -129,7 +129,7 @@ private fun DialogueInvitation(etat: Etat, lien: String?, recu: (String) -> Unit
                         }
                     }
                 } else {
-                    Text("Pour ${prenom.trim()}, valable 72 h.")
+                    Text("${prenom.trim()}, $role, valable 72 h.")
                     Text(lien.substringAfter("rejoindre=").substringBefore('&'))
                     val qr = remember(lien) {
                         BarcodeEncoder().encodeBitmap(lien, BarcodeFormat.QR_CODE, 600, 600).asImageBitmap()
