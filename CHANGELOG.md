@@ -3,7 +3,7 @@
 ## Non publié
 
 ### Ajouté (fil en bulles)
-- Appli Android : heure (et date si pas aujourd'hui) affichée au toucher d'une bulle, séparateurs de jour (Aujourd'hui, Hier), nom de l'auteur hors de la bulle et seulement au changement d'auteur, statut de mes événements (horloge en attente, coche envoyé : confirmé par le nœud ou déposé dans la boîte). Appui long sur une carte de pointage : corriger ou annuler. Cœur : `Journal::envoyes`, pont : `statuts_envoi`. Pas de « reçu par les autres » (demanderait un accusé dans le journal).
+- Appli Android : fil sobre façon messagerie. Bulles neutres (coin côté auteur réduit, ni bordure ni ombre), nom de l'auteur en gris au-dessus au changement d'auteur, séparateurs de jour (Aujourd'hui, Hier) en simple texte, heure (et date si pas aujourd'hui) au toucher, statut de mes événements en bas à droite de la bulle (horloge en attente, coche envoyé : confirmé par le nœud ou déposé dans la boîte). Pointage en bulle ordinaire : point orange, « 7 h 30 – 16 h 45 », temps sur site dessous, détail au toucher, annulé = heures barrées ; appui long : corriger ou annuler. Photo aux coins arrondis dans la bulle. Cœur : `Journal::envoyes`, pont : `statuts_envoi`. Pas de « reçu par les autres » (demanderait un accusé dans le journal).
 
 ### Décisions
 - Correctifs : plantage de l'appli au démarrage (ViewModel créé dans un snapshot Compose en lecture seule), erreur « Mutex.lock » sur l'écran Chantiers (verrou initialisé après la première synchro), notifications de messages en bandeau avec son et vibration, l'appui sur une notification ouvre le fil du chantier.

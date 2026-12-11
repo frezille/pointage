@@ -38,3 +38,11 @@ fun jourLong(d: java.time.LocalDate): String = fJourLong.format(d)
 fun hm(min: Long): String = "${min / 60}h${(min % 60).toString().padStart(2, '0')}"
 
 val LIEUX = linkedMapOf("atelier" to "Dépôt", "domicile" to "Domicile", "autre" to "Autre chantier")
+
+private val fHeureEspacee = DateTimeFormatter.ofPattern("H 'h' mm", fr)
+
+/** « 7 h 30 » : heure de la maquette du fil. */
+fun heureEspacee(ms: Long): String = fHeureEspacee.format(Instant.ofEpochMilli(ms).atZone(zone))
+
+/** « 6 h 15 » : durée sur site du fil. */
+fun hmEspace(min: Long): String = "${min / 60} h ${(min % 60).toString().padStart(2, '0')}"
