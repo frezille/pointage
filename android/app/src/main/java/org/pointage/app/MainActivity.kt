@@ -1,6 +1,7 @@
 package org.pointage.app
 
 import android.Manifest
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,6 +17,11 @@ import kotlinx.coroutines.launch
 import org.pointage.app.ui.Appli
 
 class MainActivity : ComponentActivity() {
+    companion object {
+        /** Extra de l'intention d'une notification : chantier à ouvrir. */
+        const val CANAL = "canal"
+    }
+
     private val etat: Etat by viewModels()
 
     /** Permission d'afficher les notifications ; le refus n'est pas une erreur (la synchro continue). */
@@ -36,6 +42,7 @@ class MainActivity : ComponentActivity() {
         // Crée le ViewModel ici, hors de tout snapshot Compose : son init écrit des
         // états, ce qui plante s'il est créé dans le bloc en lecture seule d'un snapshotFlow.
         val etat = this.etat
+        ouvrirChantier(intent)
         enableEdgeToEdge()
         setContent { Appli(etat) }
         lifecycleScope.launch {
@@ -55,5 +62,17 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        ouvrirChantier(intent)
+    }
+
+    /** Appui sur une notification d'un seul chantier : on affiche son fil. */
+    private fun ouvrirChantier(intent: Intent?) {
+        val canal = intent?.getStringExtra(CANAL) ?: return
+        if (etat.membre) etat.vue = Vue.Fil(canal)
+        intent.removeExtra(CANAL)
     }
 }

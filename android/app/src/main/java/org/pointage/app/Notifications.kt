@@ -79,8 +79,12 @@ object Notifications {
             val chantiers = nouveaux.map { nomChantier(tous, it) }.distinct()
             (if (chantiers.size == 1) chantiers[0] else "Pointage") to "${nouveaux.size} nouveautés"
         }
+        // Un seul chantier concerné : l'appui ouvre directement son fil.
+        val canaux = nouveaux.mapNotNull { it.optJSONObject("corps")?.optString("canal")?.ifBlank { null } }.distinct()
+        val intention = Intent(c, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        if (canaux.size == 1) intention.putExtra(MainActivity.CANAL, canaux[0])
         val ouvrir = PendingIntent.getActivity(
-            c, 0, Intent(c, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            c, canaux.singleOrNull()?.hashCode() ?: 0, intention, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
         val n = android.app.Notification.Builder(c, CANAL)
             .setSmallIcon(android.R.drawable.stat_notify_chat)

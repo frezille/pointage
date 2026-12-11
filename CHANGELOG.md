@@ -3,7 +3,7 @@
 ## Non publié
 
 ### Décisions
-- Correctifs : plantage de l'appli au démarrage (ViewModel créé dans un snapshot Compose en lecture seule), erreur « Mutex.lock » sur l'écran Chantiers (verrou initialisé après la première synchro), notifications de messages en bandeau avec son et vibration.
+- Correctifs : plantage de l'appli au démarrage (ViewModel créé dans un snapshot Compose en lecture seule), erreur « Mutex.lock » sur l'écran Chantiers (verrou initialisé après la première synchro), notifications de messages en bandeau avec son et vibration, l'appui sur une notification ouvre le fil du chantier.
 - Appli : synchro automatique quand l'appli est visible (10 s sur un fil ouvert, 30 s ailleurs, et au retour au premier plan) ; l'invitation affiche le rôle choisi.
 - Boîte : plafond de stockage de 1 Gio, réglable par POINTAGE_BOITE_MAX_MO, avec un refus 507 au-delà.
 - ADR 0006 (accepté) : synchronisation sans nœud par une boîte aux lettres qui ne stocke que des événements chiffrés par une clé de l'entreprise.
