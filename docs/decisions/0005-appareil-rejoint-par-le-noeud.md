@@ -22,3 +22,7 @@ L'appli Android garde son propre journal (`pointage-core`), avec les mêmes règ
 
 - Le même code d'admission tourne sur le nœud et sur les téléphones.
 - Un appareil qui n'a jamais joint le nœud ne peut pas encore rejoindre : en pair à pair, l'historique viendra d'un autre téléphone, par le même mécanisme.
+
+## Création sur l'appareil
+
+Un appareil peut aussi créer l'entreprise (`creer_entreprise`) : il émet la genèse `entreprise`, qui fait de lui le responsable, comme la PWA. Le nœud est invité plus tard (invitation de rôle `noeud`, code dans `POINTAGE_INVITATION`) et reçoit tout l'historique en un seul envoi, genèse et invitation comprises. Le scan des QR utilise zxing-android-embedded plutôt que ML Kit, qui dépend des services Google Play.

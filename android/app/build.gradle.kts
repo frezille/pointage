@@ -38,6 +38,10 @@ dependencies {
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.11.1")
     // UniFFI appelle la bibliothèque Rust par JNA (5.12 au moins).
     implementation("net.java.dev.jna:jna:5.19.1@aar")
+    // Scan et dessin des QR par la caméra, sans services Google Play (ADR 0005).
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    // Synchro périodique en arrière-plan.
+    implementation("androidx.work:work-runtime-ktx:2.12.0")
 }
 
 // ---------- cœur Rust (ADR 0004) ----------

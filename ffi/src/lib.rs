@@ -139,6 +139,12 @@ impl Appareil {
         Ok(self.j().attendre_entreprise(&id)?)
     }
 
+    /// Mode autonome : crée l'entreprise sur cet appareil, qui en est le responsable.
+    pub fn creer_entreprise(&self, entreprise: String, prenom: String) -> R<()> {
+        self.j().creer_entreprise(&entreprise, &prenom)?;
+        Ok(())
+    }
+
     pub fn preparer_adhesion(&self, code: String, nom: String) -> R<Envoi> {
         let (charge, sig) = self.j().preparer_adhesion(&code, &nom)?;
         Ok(Envoi { charge, sig })

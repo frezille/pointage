@@ -149,6 +149,7 @@ impl Journal {
         let db = Connection::open(dossier.join("journal.sqlite")).map_err(|e| e.to_string())?;
         db.execute_batch(
             "PRAGMA journal_mode=WAL;
+             PRAGMA busy_timeout=5000;
              CREATE TABLE IF NOT EXISTS evenements (
                rang INTEGER PRIMARY KEY AUTOINCREMENT,
                hash TEXT NOT NULL UNIQUE, auteur TEXT NOT NULL, seq INTEGER NOT NULL,

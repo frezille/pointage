@@ -31,6 +31,7 @@ data class Chantier(val id: String, val client: String, val detail: String, val 
 class Etat(app: Application) : AndroidViewModel(app) {
     val appareil: Appareil = Appareil.ouvrir(app.filesDir.path)
     private val prefs = app.getSharedPreferences("pointage", Context.MODE_PRIVATE)
+    private val synchro = Synchro(appareil, prefs)
 
     var noeud by mutableStateOf(prefs.getString("noeud", null))
         private set
@@ -54,7 +55,10 @@ class Etat(app: Application) : AndroidViewModel(app) {
         // Adhésion interrompue : la genèse attendue est gardée dans les réglages.
         prefs.getString("entreprise_attendue", null)?.let { appareil.attendreEntreprise(it) }
         recharger()
-        if (noeud != null) synchroniser()
+        if (noeud != null) {
+            Synchro.planifier(app)
+            synchroniser()
+        }
     }
 
     private fun recharger() {
@@ -92,50 +96,39 @@ class Etat(app: Application) : AndroidViewModel(app) {
             val id = inv.entreprise ?: JSONObject(r.get("/api/info")).optString("id_entreprise").ifEmpty { null }
             requireNotNull(id) { "Ce nœud n'a pas encore d'entreprise." }
             val adh = appareil.preparerAdhesion(inv.code, prenom)
-            val rep = JSONObject(r.post("/api/evenements", lot(listOf(adh))))
+            val rep = JSONObject(r.post("/api/evenements", synchro.lot(listOf(adh))))
             if (rep.has("rejet")) error(rep.getString("rejet"))
             appareil.attendreEntreprise(id)
             prefs.edit().putString("entreprise_attendue", id).putString("noeud", base).apply()
-            recevoir(r)
+            synchro.recevoir(r)
             prefs.edit().remove("entreprise_attendue").apply()
-            withContext(Dispatchers.Main) { noeud = base }
+            withContext(Dispatchers.Main) { noeud = base; Synchro.planifier(getApplication()) }
         }
     }
 
-    fun synchroniser() = lancer { withContext(Dispatchers.IO) { synchro() } }
+    fun synchroniser() = lancer { withContext(Dispatchers.IO) { synchro.lancer() } }
 
-    private fun synchro() {
-        val r = Reseau(noeud ?: return)
-        val envoi = appareil.aEnvoyer()
-        if (envoi.isNotEmpty()) {
-            val rep = JSONObject(r.post("/api/evenements", lot(envoi)))
-            val acquis = rep.optJSONArray("acquis") ?: JSONArray()
-            for (i in 0 until acquis.length()) appareil.confirmer(acquis.getJSONObject(i).getString("hash"))
-            if (rep.has("rejet")) error("Refusé par le nœud : ${rep.getString("rejet")}")
+    /** Mode autonome : l'entreprise naît sur cet appareil, sans nœud. */
+    fun creer(entreprise: String, prenom: String) = lancer {
+        withContext(Dispatchers.IO) { appareil.creerEntreprise(entreprise, prenom) }
+    }
+
+    /** Adresse du nœud (invité depuis l'onglet Équipe) : enregistrée, puis première synchro. */
+    fun reglerNoeud(adresse: String) {
+        val base = adresse.trim().trimEnd('/')
+        prefs.edit().putString("noeud", base.ifEmpty { null }).apply()
+        noeud = base.ifEmpty { null }
+        if (noeud != null) {
+            Synchro.planifier(getApplication())
+            synchroniser()
         }
-        recevoir(r)
     }
-
-    private fun recevoir(r: Reseau) {
-        val depuis = prefs.getLong("rang", 0)
-        val auth = appareil.enteteAuth("GET /api/evenements")
-        val evs = JSONObject(r.get("/api/evenements?depuis=$depuis", mapOf("x-pointage-auth" to auth)))
-            .getJSONArray("evenements")
-        if (evs.length() == 0) return
-        val lot = (0 until evs.length()).map { evs.getJSONObject(it) }
-        appareil.recevoir(lot.map { Envoi(it.getString("charge"), it.getString("sig")) })
-        prefs.edit().putLong("rang", lot.maxOf { it.getLong("rang") }).apply()
-    }
-
-    private fun lot(envois: List<Envoi>) = JSONArray(envois.map {
-        JSONObject().put("charge", it.charge).put("sig", it.sig)
-    }).toString()
 
     /** Signe et ajoute localement (hors ligne), puis tente la synchro. */
     fun emettre(type: String, corps: JSONObject, ensuite: () -> Unit = {}) = lancer {
         withContext(Dispatchers.IO) { appareil.emettre(type, corps.toString()) }
         withContext(Dispatchers.Main) { ensuite() }
-        withContext(Dispatchers.IO) { runCatching { synchro() } }
+        withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
     }
 
     fun cloturer(canal: String, clos: Boolean) =
@@ -153,11 +146,18 @@ class Etat(app: Application) : AndroidViewModel(app) {
      */
     fun inviter(role: String, lien: (String) -> Unit) {
         val base = noeud
-        val id = appareil.idEntreprise()
-        if (base == null || id == null) {
-            message = "Invitation impossible : nœud inconnu."
+        if (base == null) {
+            message = "Invitation impossible : configure d'abord le nœud."
             return
         }
+        inviterAvec(role) { code, id -> lien("$base/#rejoindre=$code&e=$id&v=2") }
+    }
+
+    /** Invitation « noeud » : seul le code est utile, il va dans POINTAGE_INVITATION du nœud. */
+    fun inviterNoeud(code: (String) -> Unit) = inviterAvec("noeud") { c, _ -> code(c) }
+
+    private fun inviterAvec(role: String, fin: (String, String) -> Unit) {
+        val id = appareil.idEntreprise() ?: return
         val alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
         val hasard = java.security.SecureRandom()
         val code = (0 until 12).joinToString("") { i ->
@@ -167,7 +167,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
             .joinToString("") { "%02x".format(it) }
         val corps = JSONObject().put("code_hash", empreinte).put("role", role)
             .put("expire", System.currentTimeMillis() + 72 * 3_600_000L)
-        emettre("invitation", corps) { lien("$base/#rejoindre=$code&e=$id&v=2") }
+        emettre("invitation", corps) { fin(code, id) }
     }
 
     // ---------- état dérivé du journal ----------

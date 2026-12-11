@@ -1,7 +1,9 @@
 package org.pointage.app.ui
 
 import android.content.Intent
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,6 +15,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
@@ -26,8 +30,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.google.zxing.BarcodeFormat
+import com.journeyapps.barcodescanner.BarcodeEncoder
 import org.pointage.app.Etat
 
 /** Les membres de l'entreprise ; le responsable y invite de nouveaux appareils. */
@@ -46,6 +53,7 @@ fun Equipe(etat: Etat) {
                     colors = ButtonDefaults.buttonColors(containerColor = Cobalt, contentColor = Color.White)) {
                     Text("Inviter")
                 }
+                SectionNoeud(etat)
             }
             LazyColumn {
                 items(membres, key = { it.cle }) { m ->
@@ -59,6 +67,28 @@ fun Equipe(etat: Etat) {
         }
     }
     if (invitation) DialogueInvitation(etat, lien, { lien = it }) { invitation = false; lien = null }
+}
+
+/** Relier un nœud : son code d'invitation (POINTAGE_INVITATION) et son adresse. */
+@Composable
+private fun SectionNoeud(etat: Etat) {
+    var code by remember { mutableStateOf<String?>(null) }
+    var adresse by remember { mutableStateOf(etat.noeud ?: "") }
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text("Nœud")
+        OutlinedButton({ etat.inviterNoeud { code = it } }, Modifier.fillMaxWidth(), enabled = !etat.occupe) {
+            Text("Inviter le nœud")
+        }
+        code?.let { Text("POINTAGE_INVITATION=$it") }
+        OutlinedTextField(
+            adresse, { adresse = it }, Modifier.fillMaxWidth(), singleLine = true,
+            label = { Text("Adresse du nœud") }, placeholder = { Text("https://exemple.fr") },
+        )
+        OutlinedButton({ etat.reglerNoeud(adresse) }, Modifier.fillMaxWidth(), enabled = !etat.occupe) {
+            Text("Enregistrer")
+        }
+        etat.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    }
 }
 
 @Composable
@@ -82,6 +112,10 @@ private fun DialogueInvitation(etat: Etat, lien: String?, recu: (String) -> Unit
                 } else {
                     Text("Pour ${prenom.trim()}, valable 72 h.")
                     Text(lien.substringAfter("rejoindre=").substringBefore('&'))
+                    val qr = remember(lien) {
+                        BarcodeEncoder().encodeBitmap(lien, BarcodeFormat.QR_CODE, 600, 600).asImageBitmap()
+                    }
+                    Image(qr, "QR", Modifier.fillMaxWidth().aspectRatio(1f))
                 }
             }
         },

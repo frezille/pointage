@@ -16,6 +16,23 @@ impl Journal {
         Ok(())
     }
 
+    /// Mode autonome (ADR 0002) : l'entreprise naît sur cet appareil, qui en
+    /// devient le premier responsable (la genèse crée aussi son membre, comme
+    /// dans la PWA). Refusé si l'appareil a déjà une entreprise ou une chaîne.
+    pub fn creer_entreprise(&mut self, entreprise: &str, prenom: &str) -> Result<String, String> {
+        if self.entreprise()?.is_some() || self.dernier(&self.cle_publique())?.is_some() {
+            return Err("appareil déjà rattaché à une entreprise".into());
+        }
+        // La genèse n'est admise que par adoption : on l'ouvre le temps de cet appel.
+        self.adoption = true;
+        let r = self.emettre(
+            "entreprise",
+            json!({ "nom": entreprise.trim(), "responsable": prenom.trim() }),
+        );
+        self.adoption = false;
+        r
+    }
+
     /// Signe l'adhésion (premier événement de l'appareil) sans l'écrire : elle
     /// n'est admissible qu'une fois l'invitation connue, donc après réception
     /// de l'historique. Le nœud la valide et la renverra avec le reste.
@@ -176,6 +193,59 @@ mod tests {
                 )
                 .is_ok()
         );
+        std::fs::remove_dir_all(d).unwrap();
+        std::fs::remove_dir_all(d2).unwrap();
+    }
+
+    #[test]
+    fn un_appareil_cree_son_entreprise_puis_le_noeud_l_adopte() {
+        let (mut tel, d) = journal_vierge();
+        assert!(tel.creer_entreprise("Mon entreprise", " ").is_err());
+        tel.creer_entreprise("Mon entreprise", "Alice").unwrap();
+        assert_eq!(tel.entreprise().unwrap().as_deref(), Some("Mon entreprise"));
+        assert_eq!(
+            tel.role(&tel.cle_publique()).unwrap().as_deref(),
+            Some("responsable")
+        );
+        assert!(
+            tel.creer_entreprise("Autre", "Alice").is_err(),
+            "une seule genèse"
+        );
+        let c = tel
+            .emettre("canal.creation", json!({"client":"C"}))
+            .unwrap();
+        let jr = json!({"canal":c,"jour":"2026-12-10",
+            "depart":{"heure":1_797_000_000_000i64,"lieu":"atelier"},
+            "retour":{"heure":1_797_000_000_000i64 + 585 * 60_000,"lieu":"atelier"},
+            "trajet_aller_min":45,"trajet_retour_min":50,"pause_min":45});
+        tel.emettre("pointage.journee", jr).unwrap();
+        // Rejouer un événement connu est sans effet.
+        let g2 = tel.a_envoyer().unwrap()[0].clone();
+        assert!(
+            tel.ajouter(&g2.0, &g2.1).is_ok(),
+            "déjà connue : idempotent"
+        );
+
+        // Plus tard : invitation du nœud, puis envoi de tout l'historique.
+        let code = "NOEUD-0001";
+        let corps = json!({"code_hash": sha256_hex(code.as_bytes()), "role":"noeud", "expire": now_ms() + 3_600_000});
+        tel.emettre("invitation", corps).unwrap();
+        let envoi = tel.a_envoyer().unwrap();
+        assert_eq!(envoi.len(), 4);
+        let (mut noeud, d2) = journal_vierge();
+        noeud.adopter(&envoi, code).unwrap();
+        assert_eq!(
+            noeud.entreprise().unwrap().as_deref(),
+            Some("Mon entreprise")
+        );
+        assert_eq!(
+            noeud.role(&noeud.cle_publique()).unwrap().as_deref(),
+            Some("noeud")
+        );
+        // Le téléphone reçoit l'adhésion du nœud et tout est confirmé.
+        tel.recevoir(&lot(&noeud)).unwrap();
+        assert!(tel.a_envoyer().unwrap().is_empty());
+        assert_eq!(tel.verifier_tout().unwrap(), noeud.verifier_tout().unwrap());
         std::fs::remove_dir_all(d).unwrap();
         std::fs::remove_dir_all(d2).unwrap();
     }
