@@ -1,6 +1,6 @@
 //! Calcul des heures à partir des journées saisies à la main (`pointage.journee`,
 //! ADR 0003). Les faits seulement : la qualification paie se fait à l'export.
-//! Même calcul que `web/heures.js`, côté appli Android.
+//! Calcul des journées effectives, partagé par l'appli Android et la console du nœud.
 
 use serde_json::{Value, json};
 

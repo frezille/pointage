@@ -21,6 +21,8 @@ use tokio::sync::Mutex;
 use tower_http::services::ServeDir;
 
 mod boite;
+mod console;
+mod console_api;
 mod reveil;
 
 type Etat = Arc<Mutex<Journal>>;
@@ -35,6 +37,9 @@ static VERSION_APPLI: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 static DOSSIER_FICHIERS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 
 static INVITATION_NOEUD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// Heure de démarrage de `serve` : ouvre la fenêtre de rattachement par QR (ADR 0010).
+static DEMARRAGE: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
 
 /// Hache noms et contenus de tous les fichiers du dossier, dans un ordre stable.
 fn empreinte_dossier(dossier: &std::path::Path) -> String {
@@ -125,18 +130,21 @@ async fn main() {
             let fichiers = donnees.join("fichiers");
             std::fs::create_dir_all(&fichiers).expect("création du dossier des fichiers");
             let _ = DOSSIER_FICHIERS.set(fichiers);
+            let _ = DEMARRAGE.set(now_ms());
             annoncer_rattachement(&j);
             let etat: Etat = Arc::new(Mutex::new(j));
             let app = Router::new()
                 .route("/api/info", get(info))
                 .route("/api/qr", post(qr))
                 .route("/api/evenements", post(publier).get(lire))
+                .route("/api/fichiers/manquants", get(fichiers_manquants))
                 .route(
                     "/api/fichiers/{hash}",
                     get(lire_fichier)
                         .put(deposer_fichier)
                         .layer(DefaultBodyLimit::max(PHOTO_TAILLE_MAX as usize)),
                 )
+                .merge(console_api::routes())
                 .fallback_service(ServeDir::new(web))
                 .layer(middleware::from_fn(revalider_coquille))
                 .layer(middleware::from_fn(journaliser))
@@ -207,7 +215,7 @@ fn log(ligne: std::fmt::Arguments) {
 /// la chaîne de requête et les en-têtes ne sont jamais journalisés.
 async fn journaliser(req: Request, next: Next) -> Response {
     let methode = req.method().clone();
-    let chemin = req.uri().path().to_string();
+    let chemin = chemin_journalise(req.uri().path());
     let debut = Instant::now();
     let rep = next.run(req).await;
     let statut = rep.status();
@@ -219,6 +227,17 @@ async fn journaliser(req: Request, next: Next) -> Response {
         ));
     }
     rep
+}
+
+/// Chemin tel qu'il sera journalisé : le défi de connexion à la console est masqué.
+fn chemin_journalise(chemin: &str) -> String {
+    match chemin.strip_prefix("/api/console/defi/") {
+        Some(reste) => {
+            let suite = reste.split_once('/').map_or("", |(_, s)| s);
+            format!("/api/console/defi/…/{suite}")
+        }
+        None => chemin.to_string(),
+    }
 }
 
 /// Fichiers de l'appli : « no-cache » oblige le navigateur et tout proxy
@@ -251,8 +270,8 @@ fn annoncer_rattachement(j: &Journal) {
     match (j.entreprise().ok().flatten(), code.is_empty()) {
         (Some(_), _) => log(format_args!("nœud rattaché à son entreprise")),
         (None, true) => log(format_args!(
-            "nœud vierge : crée l'entreprise dans l'appli, invite un « nœud », \
-             puis mets le code dans POINTAGE_INVITATION et redémarre"
+            "nœud vierge : ouvre sa page et scanne le QR depuis l'appli dans les 10 min \
+             (ou mets un code d'invitation « nœud » dans POINTAGE_INVITATION)"
         )),
         (None, false) => log(format_args!(
             "nœud vierge : invitation configurée, en attente de la genèse de l'entreprise"
@@ -308,10 +327,10 @@ async fn qr(
 }
 
 #[derive(Deserialize)]
-struct Envoi {
+pub(crate) struct Envoi {
     /// Texte JSON exact qui a été signé (pas de canonicalisation à gérer).
-    charge: String,
-    sig: String,
+    pub(crate) charge: String,
+    pub(crate) sig: String,
 }
 
 /// Publie un lot d'événements, dans l'ordre. Idempotent : un événement déjà
@@ -455,6 +474,34 @@ async fn deposer_fichier(
     Ok(StatusCode::NO_CONTENT)
 }
 
+/// Au plus autant de hashes par réponse : l'appareil repasse à la synchro suivante.
+const MANQUANTS_MAX: usize = 500;
+
+/// Fichiers cités par le journal et absents du disque du nœud (ADR 0011) : tout
+/// membre qui en possède un le dépose par PUT, quel qu'en soit l'auteur.
+async fn fichiers_manquants(State(e): State<Etat>, h: HeaderMap) -> Result<Json<Value>, Erreur> {
+    let auth = h
+        .get("x-pointage-auth")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "authentification manquante"))?;
+    let j = e.lock().await;
+    j.authentifier(auth, "GET /api/fichiers/manquants")
+        .map_err(|x| err(StatusCode::UNAUTHORIZED, x))?;
+    let cites = j
+        .fichiers_cites()
+        .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "journal illisible"))?;
+    drop(j);
+    let dossier = DOSSIER_FICHIERS
+        .get()
+        .ok_or_else(|| err(StatusCode::INTERNAL_SERVER_ERROR, "stockage indisponible"))?;
+    let manquants: Vec<String> = cites
+        .into_iter()
+        .filter(|f| !dossier.join(f).exists())
+        .take(MANQUANTS_MAX)
+        .collect();
+    Ok(Json(json!({ "manquants": manquants })))
+}
+
 /// Lecture d'un fichier déposé, réservée aux membres.
 async fn lire_fichier(
     State(e): State<Etat>,
@@ -498,6 +545,14 @@ mod tests {
         std::fs::write(d.join("sous/b.css"), "y").unwrap();
         assert_ne!(avant, empreinte_dossier(&d));
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn le_defi_de_console_n_est_pas_journalise() {
+        let d = "ab".repeat(32);
+        let c = chemin_journalise(&format!("/api/console/defi/{d}/accepter"));
+        assert_eq!(c, "/api/console/defi/…/accepter");
+        assert_eq!(chemin_journalise("/api/info"), "/api/info");
     }
 
     #[test]

@@ -2,6 +2,22 @@
 
 ## Non publié
 
+### Ajouté (console web du nœud)
+- Nœud : console web pour les responsables (ADR 0009), en lecture seule. Connexion par QR signé avec le téléphone (défi de 60 s, secret gardé par le navigateur, cookie HttpOnly Secure SameSite=Strict de 12 h, sessions en mémoire, rôle revérifié à chaque requête). Routes `/api/console/…` : défi, acceptation, session, données (heures calculées par le cœur), état (intégrité, place prise, sessions), photos, déconnexion, fermeture d'une session. Le défi est masqué dans les logs. Tests Rust (défi expiré, déjà utilisé, mauvais secret, session expirée, plafonds, cookie, QR).
+- Console (`web/`) : remplace la PWA de test. Chantiers et fils en lecture, heures de l'équipe par semaine ou par mois, filtre par chantier, détail d'un pointage (correction, signature, réception), export CSV, rapport d'intervention à imprimer, équipe, état du nœud et sessions. Palette `CouleursFil`. Tests JS (export CSV neutralisé, périodes, chantiers).
+- Appli Android : Paramètres, « Scanner le code du nœud » (responsable, nœud réglé) : scan du QR, refus d'un QR d'un autre nœud, confirmation, signature envoyée au nœud. Aucune dépendance.
+
+### Ajouté (rattachement du nœud par QR)
+- Nœud : un nœud vierge affiche « Rattacher ce nœud » avec un QR pendant les 10 minutes qui suivent son démarrage (ADR 0010). Routes `GET /api/console/rattachement` et `POST /api/rattacher` (même adoption que `POINTAGE_INVITATION`, qui reste possible). Tests Rust (fenêtre, origines acceptées, adoption du journal complet avec rôles et refus).
+- Appli Android : Paramètres, « Scanner le code du nœud » lit les deux QR (console et rattachement). Pour un nœud vierge : adresse affichée, confirmation, invitation « nœud » créée, journal complet envoyé, adresse du nœud réglée.
+
+### Corrigé
+- Photos : le pair à qui une photo manque la réclame (ADR 0011). Route `GET /api/fichiers/manquants` sur le nœud ; à chaque synchro, l'appli dépose celles qu'elle a, quel qu'en soit l'auteur (dont celles reçues par la boîte). Corrige les photos absentes d'un nœud rattaché après coup. L'appli ne télécharge plus d'office les photos d'un chantier clôturé : seulement à l'ouverture de son fil.
+- Console : l'attente du scan s'arrête quand l'onglet est caché, et après 5 codes expirés sans scan (bouton « Afficher un code ») ; plus de requête toutes les 2 s sans fin.
+
+### Retiré
+- PWA de test (pointage depuis un navigateur), son calcul des heures en JavaScript et ses tests. Un `sw.js` minimal désinstalle l'ancien service worker.
+
 ### Ajouté (annulation d'invitation)
 - Cœur : type `invitation.annulation` (ADR 0008), émis par un responsable ; l'adhésion avec un code annulé est refusée. Tests Rust (adhésion refusée après annulation, technicien refusé, code inconnu, double annulation, invitation déjà utilisée). Nœud et téléphones à mettre à jour ensemble.
 - Appli Android : appui long sur une invitation en cours (responsable) ouvre une feuille « Annuler l'invitation » ; le même bouton figure dans la feuille du QR. Les invitations annulées disparaissent de l'équipe, le type n'apparaît pas dans le fil. Aucune dépendance.

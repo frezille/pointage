@@ -132,3 +132,29 @@ class Boite(adresse: String, private val id: String, private val jeton: String) 
         if (e.message?.startsWith("Nœud : erreur 404") == true) null else throw e
     }
 }
+
+/** QR affiché par la console du nœud : pointage-console:1:<début de la clé du nœud>:<défi>. */
+data class DefiConsole(val debutCle: String, val defi: String)
+
+fun lireDefiConsole(texte: String): DefiConsole? {
+    val p = texte.trim().split(':')
+    if (p.size != 4 || p[0] != "pointage-console" || p[1] != "1") return null
+    val hex = Regex("^[0-9a-f]{16,64}$")
+    if (!hex.matches(p[2]) || !hex.matches(p[3])) return null
+    return DefiConsole(p[2], p[3])
+}
+
+/** QR d'un nœud vierge (ADR 0010) : pointage-noeud:1:<adresse du nœud>. */
+fun lireRattachement(texte: String): String? {
+    val adresse = texte.trim().removePrefix("pointage-noeud:1:").takeIf { it != texte.trim() } ?: return null
+    val ok = Regex("^https://[A-Za-z0-9.\\-:\\[\\]]+$").matches(adresse) ||
+        Regex("^http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?$").matches(adresse)
+    return adresse.takeIf { ok }
+}
+
+/** Message lisible d'une erreur du nœud : le champ « erreur » de sa réponse JSON. */
+fun erreurNoeud(message: String?): String {
+    val json = message?.substringAfter('{', "")?.let { "{$it" } ?: return "Nœud injoignable"
+    return runCatching { org.json.JSONObject(json).getString("erreur") }.getOrNull()
+        ?.replaceFirstChar { it.uppercase() } ?: message
+}

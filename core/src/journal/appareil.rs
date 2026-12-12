@@ -308,6 +308,19 @@ impl Journal {
             .collect())
     }
 
+    /// Tout le journal de cet appareil (charge, signature), dans son ordre
+    /// d'admission : un ordre que tout autre pair peut admettre tel quel. Sert à
+    /// rattacher un nœud vierge par QR (ADR 0010).
+    pub fn journal_complet(&self) -> Result<Vec<(String, String)>, String> {
+        self.lire_depuis(0)?
+            .into_iter()
+            .map(|e| match (e["charge"].as_str(), e["sig"].as_str()) {
+                (Some(c), Some(s)) => Ok((c.to_string(), s.to_string())),
+                _ => Err("journal illisible".to_string()),
+            })
+            .collect()
+    }
+
     /// (clé, prénom, rôle effectif, ts de l'adhésion en ms) de chaque membre.
     pub fn membres(&self) -> Result<Vec<(String, String, String, i64)>, String> {
         let mut st = self
@@ -472,6 +485,63 @@ mod tests {
         assert_eq!(tel.verifier_tout().unwrap(), 0);
         std::fs::remove_dir_all(d).unwrap();
         std::fs::remove_dir_all(d2).unwrap();
+    }
+
+    #[test]
+    fn un_noeud_vierge_adopte_le_journal_complet_d_un_telephone() {
+        let (mut alice, d1) = journal_vierge();
+        alice.creer_entreprise("Mon entreprise", "Alice").unwrap();
+        let exp = now_ms() + 3_600_000;
+        let code_hash = |c: &str| sha256_hex(c.as_bytes());
+        alice
+            .emettre(
+                "invitation",
+                json!({"code_hash": code_hash("TECH-0001"), "role":"technicien", "expire": exp}),
+            )
+            .unwrap();
+        // Bob rejoint, puis Alice le promeut : un événement d'Alice qui dépend de Bob.
+        let (mut bob, d2) = journal_vierge();
+        bob.attendre_entreprise(&alice.id_entreprise().unwrap().unwrap())
+            .unwrap();
+        bob.recevoir(&alice.journal_complet().unwrap()).unwrap();
+        let adh = bob.preparer_adhesion("TECH-0001", "Bob").unwrap();
+        alice.recevoir(&[adh]).unwrap();
+        alice
+            .emettre(
+                "membre.role",
+                json!({"membre": bob.cle_publique(), "role":"responsable"}),
+            )
+            .unwrap();
+        alice
+            .emettre(
+                "invitation",
+                json!({"code_hash": code_hash("NOEU-D001"), "role":"noeud", "expire": exp}),
+            )
+            .unwrap();
+
+        let (mut noeud, d3) = journal_vierge();
+        let lot = alice.journal_complet().unwrap();
+        assert!(
+            noeud.adopter(&lot[1..], "NOEU-D001").is_err(),
+            "genèse en tête exigée"
+        );
+        assert!(
+            noeud.adopter(&lot, "AUTRE-CODE").is_err(),
+            "code d'une autre invitation"
+        );
+        noeud.adopter(&lot, "NOEU-D001").unwrap();
+        assert_eq!(
+            noeud.role(&bob.cle_publique()).unwrap().as_deref(),
+            Some("responsable")
+        );
+        assert_eq!(
+            noeud.role(&noeud.cle_publique()).unwrap().as_deref(),
+            Some("noeud")
+        );
+        assert!(noeud.adopter(&lot, "NOEU-D001").is_err(), "déjà rattaché");
+        for d in [d1, d2, d3] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
     }
 
     #[test]
