@@ -12,6 +12,14 @@ export const heure = (ms) => { const d = new Date(ms); return hesp(d.getHours() 
 export const iso = (d) =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 /** « AAAA-MM-JJ » vers une date locale à midi (à l'abri des changements d'heure). */
+const JOURS_ABR = ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."];
+const MOIS_ABR = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+/** « mer. 8 déc. » depuis « 2026-12-08 » ; la chaîne telle quelle si elle n'est pas une date. */
+export const jourLisible = (s) => {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(s || "")) return s || "";
+  const d = date(s);
+  return `${JOURS_ABR[d.getDay()]} ${d.getDate()} ${MOIS_ABR[d.getMonth()]}`;
+};
 export const date = (s) => { const [a, m, j] = s.split("-").map(Number); return new Date(a, m - 1, j, 12); };
 export const plusJours = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 12);
 /** Lundi de la semaine d'une date. */

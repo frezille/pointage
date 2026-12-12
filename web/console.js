@@ -134,7 +134,7 @@ function apercu(e) {
     case "canal.cloture": return `Clôturé par ${qui}`;
     case "canal.reouverture": return `Rouvert par ${qui}`;
     case "correction": return `${qui} : correction (${c.motif || ""})`;
-    case "pointage.journee": return `${qui} : pointage du ${c.jour}`;
+    case "pointage.journee": return `${qui} : pointage du ${O.jourLisible(c.jour)}`;
     case "message.texte": return `${qui} : ${c.texte}`;
     case "message.photo": return `${qui} : Photo${c.legende ? " · " + c.legende : ""}`;
     default: return `${qui} : ${c.apercu || "contenu à mettre à jour"}`;
@@ -211,7 +211,7 @@ function bulle(e, i, jm) {
     corps = j
       ? `<div class="hh">${O.heure(j.depart)} – ${O.heure(j.retour)}</div><div class="ss">${O.hesp(j.sur_site_min)} sur site${j.corrige ? " · corrigé" : ""}</div>
          <div class="d">Départ ${esc(O.lieu(j.lieu_depart).toLowerCase())}, retour ${esc(O.lieu(j.lieu_retour).toLowerCase())} · trajets ${O.hmc(j.trajet_aller_min + j.trajet_retour_min) || "0"} · pause ${j.pause_min} min${j.motifs.length ? " · " + esc(j.motifs.join(", ")) : ""}</div>`
-      : `<div class="hh annule">Pointage du ${esc(c.jour)}</div><div class="ss">annulé</div>`;
+      : `<div class="hh annule">Pointage du ${esc(O.jourLisible(c.jour))}</div><div class="ss">annulé</div>`;
     return `<div class="b lui pt" data-i="${i}">${corps}</div><div class="h g" id="h${i}">${hhmm(e.ts)}</div>`;
   }
   if (e.type === "message.photo")
@@ -296,7 +296,7 @@ function panneau() {
     <div class="t"><b>${esc(nom(cle))} · ${quand}</b><small style="color:var(--gris)">${js.length} pointage${js.length > 1 ? "s" : ""}</small></div></div>
     <div class="form">${js.map((j) => {
       const ch = chantier(j.canal), ev = D.evenements.find((e) => e.hash === j.hash);
-      return `<div class="lab">${esc(j.jour)} · ${esc(ch?.client || "?")}</div>
+      return `<div class="lab">${esc(O.jourLisible(j.jour))} · ${esc(ch?.client || "?")}</div>
       <div class="total"><div><small>Temps sur site</small><span class="gr">${O.hmc(j.sur_site_min) || "0h00"}</span></div><div><small>Amplitude</small><span class="pt2">${O.hmc(j.amplitude_min)}</span></div></div>
       <div class="carte"><div class="kv"><span>Départ</span><span>${O.heure(j.depart)} · ${esc(O.lieu(j.lieu_depart).toLowerCase())}</span></div>
         <div class="kv"><span>Retour</span><span>${O.heure(j.retour)} · ${esc(O.lieu(j.lieu_retour).toLowerCase())}</span></div>
@@ -352,7 +352,7 @@ function rapport() {
   const msgs = fil(c.id).filter((e) => e.type.startsWith("message."));
   document.getElementById("rapport").innerHTML = `<h1>${esc(c.client)}</h1><div>${esc(c.detail)}</div><div>${esc(D.entreprise)} · édité le ${new Date().toLocaleDateString("fr-FR")}</div>
     <h2>Heures</h2><table><thead><tr><th>Jour</th><th>Membre</th><th>Horaires</th><th>Trajets</th><th>Pause</th><th>Sur site</th></tr></thead><tbody>
-    ${js.map((j) => `<tr><td>${esc(j.jour)}</td><td>${esc(nom(j.auteur))}</td><td>${O.heure(j.depart)} – ${O.heure(j.retour)}</td><td>${j.trajet_aller_min + j.trajet_retour_min} min</td><td>${j.pause_min} min</td><td>${O.hesp(j.sur_site_min)}${j.corrige ? " (corrigé)" : ""}</td></tr>`).join("")}
+    ${js.map((j) => `<tr><td>${esc(O.jourLisible(j.jour))}</td><td>${esc(nom(j.auteur))}</td><td>${O.heure(j.depart)} – ${O.heure(j.retour)}</td><td>${j.trajet_aller_min + j.trajet_retour_min} min</td><td>${j.pause_min} min</td><td>${O.hesp(j.sur_site_min)}${j.corrige ? " (corrigé)" : ""}</td></tr>`).join("")}
     <tr><td colspan="5"><b>Total</b></td><td><b>${O.hesp(js.reduce((s, j) => s + j.sur_site_min, 0))}</b></td></tr></tbody></table>
     <h2>Fil</h2>${msgs.map((e) => `<div class="msg"><b>${esc(nom(e.auteur))}</b>, ${dateCourte(e.ts)} ${hhmm(e.ts)} : ${e.type === "message.texte" ? esc(e.corps.texte) : e.type === "message.photo" ? `photo${e.corps.legende ? " · " + esc(e.corps.legende) : ""}<br><img alt="" src="/api/console/fichiers/${esc(e.corps.fichier)}">` : esc(e.corps.apercu || "")}</div>`).join("")}`;
   const imgs = [...document.querySelectorAll("#rapport img")];

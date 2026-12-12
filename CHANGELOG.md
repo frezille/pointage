@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### Corrigé (dates lisibles)
+- Console : les dates de pointage s'affichent « mar. 8 déc. » au lieu de « 2026-12-08 » (aperçu de la liste des chantiers, pointage annulé, détail, rapport). L'export CSV garde le format ISO, pour les tableurs.
+
 ### Ajouté (chantiers clôturés à la demande)
 - Nœud : `GET /api/evenements?differer=1` remplace les messages d'un chantier clôturé par des maillons (hash, auteur, seq, prec, type, canal), sauf le dernier événement d'un auteur ; `GET /api/evenements/canal/{canal}` rend ses messages en entier (ADR 0012).
 - Cœur : maillons posés à leur place dans la chaîne avec un rang réservé, comblés par le contenu s'il correspond, traversés par `verifier_tout` ; rattacher un nœud exige un historique complet. Tests (ordre identique à celui du nœud après comblement, maillon hors chaîne, type non différable, contenu qui ne correspond pas).

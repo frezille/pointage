@@ -35,4 +35,8 @@ const evs = [
 ];
 const ch = O.chantiers(evs);
 assert.deepEqual(ch.map((c) => [c.id, c.clos, c.detail]), [["a", false, "Pompe"], ["b", false, ""]]);
+// Date lisible d'un pointage dans les aperçus.
+assert.equal(O.jourLisible("2026-12-08"), "mar. 8 déc.");
+assert.equal(O.jourLisible("2026-12-09"), "mer. 9 déc.");
+assert.equal(O.jourLisible("pas une date"), "pas une date");
 console.log("outils.test.mjs : OK");
