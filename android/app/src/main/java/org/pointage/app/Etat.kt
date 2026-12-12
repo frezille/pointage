@@ -302,6 +302,14 @@ class Etat(app: Application) : AndroidViewModel(app) {
             message = "Invitation impossible : configure d'abord le nœud ou la boîte."
             return
         }
+        // Une invitation à moi encore valable plus d'un jour se réaffiche au lieu d'en créer une autre.
+        val reutilisable = invitationsEnCours().lastOrNull {
+            it.role == "technicien" && it.lien != null && it.expire - System.currentTimeMillis() > 24 * 3_600_000L
+        }
+        if (reutilisable != null) {
+            lien(reutilisable.lien!!)
+            return
+        }
         val cle = appareil.cleEntreprise()?.let { "&k=${cleEnBase64(it)}" } ?: ""
         val genre = if (noeud == null) "&b=1" else ""
         inviterAvec("technicien") { code, id, empreinte ->
