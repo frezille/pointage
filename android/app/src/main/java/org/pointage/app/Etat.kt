@@ -295,7 +295,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
      * Invitation comme la PWA : seul le hash du code entre dans le journal, le code
      * ne circule que dans le lien, valable 72 h. On arrive technicien : le rôle se change ensuite (ADR 0007).
      */
-    fun inviter(lien: (String) -> Unit) {
+    fun inviter(lien: (String, String) -> Unit) {
         // Sans nœud, l'hôte du lien est la boîte (b=1). La clé n'est que dans le fragment (#).
         val base = noeud ?: boite
         if (base == null) {
@@ -307,7 +307,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
             it.role == "technicien" && it.lien != null && it.expire - System.currentTimeMillis() > 24 * 3_600_000L
         }
         if (reutilisable != null) {
-            lien(reutilisable.lien!!)
+            lien(reutilisable.lien!!, reutilisable.empreinte)
             return
         }
         val cle = appareil.cleEntreprise()?.let { "&k=${cleEnBase64(it)}" } ?: ""
@@ -316,7 +316,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
             val url = "$base/#rejoindre=$code&e=$id$cle$genre&v=2"
             // Gardé sur ce téléphone seulement (le code n'est pas dans le journal) pour réafficher le QR.
             prefs.edit().putString("lien_$empreinte", url).apply()
-            lien(url)
+            lien(url, empreinte)
         }
     }
 
@@ -325,6 +325,12 @@ class Etat(app: Application) : AndroidViewModel(app) {
         val corps = JSONObject().put("membre", cle).put("role", role)
             .put("apercu", "$prenom devient $role")
         emettre("membre.role", corps, fini)
+    }
+
+    /** Annule une invitation (ADR 0008) : son code ne sera plus accepté, le cœur refuse si elle a déjà servi. */
+    fun annulerInvitation(empreinte: String, fini: () -> Unit) {
+        val corps = JSONObject().put("code_hash", empreinte).put("apercu", "Invitation annulée")
+        emettre("invitation.annulation", corps, fini)
     }
 
     /** Invitation « noeud » : seul le code est utile, il va dans POINTAGE_INVITATION du nœud. */
@@ -350,7 +356,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
     // ---------- état dérivé du journal ----------
 
     /**
-     * Invitations ni expirées ni utilisées. Une adhésion (`membre`) porte le code en clair :
+     * Invitations ni expirées, ni annulées, ni utilisées. Une adhésion (`membre`) porte le code en clair :
      * son SHA-256 (code normalisé en majuscules, comme le cœur) est le `code_hash` de l'invitation.
      */
     fun invitationsEnCours(): List<InvitationEnCours> {
@@ -358,11 +364,13 @@ class Etat(app: Application) : AndroidViewModel(app) {
         val utilisees = evenements.filter { it.optString("type") == "membre" }
             .mapNotNull { it.optJSONObject("corps")?.optString("code")?.takeIf { c -> c.isNotBlank() } }
             .map { empreinteCode(it.trim().uppercase()) }.toSet()
+        val annulees = evenements.filter { it.optString("type") == "invitation.annulation" }
+            .mapNotNull { it.optJSONObject("corps")?.optString("code_hash") }.toSet()
         return evenements.filter { it.optString("type") == "invitation" }.mapNotNull { e ->
             val c = e.optJSONObject("corps") ?: return@mapNotNull null
             val h = c.optString("code_hash")
             val expire = c.optLong("expire")
-            if (h in utilisees || expire <= maintenant) return@mapNotNull null
+            if (h in utilisees || h in annulees || expire <= maintenant) return@mapNotNull null
             val moi = e.optString("auteur") == moi
             InvitationEnCours(h, c.optString("role"), expire,
                 if (moi) prefs.getString("lien_$h", null) else null)

@@ -64,11 +64,12 @@ const LIEUX_JOURNEE: [&str; 3] = ["atelier", "domicile", "autre"];
 
 /// Types dont ce code connaît les règles (étage 2). Tout autre type est admis
 /// sur les seules règles communes (étage 1), s'il vient d'un membre de terrain.
-/// Les types qui donnent des droits (entreprise, invitation, membre, membre.role) sont ici :
+/// Les types qui donnent des droits (entreprise, invitation, invitation.annulation, membre, membre.role) sont ici :
 /// ils ne peuvent jamais passer pour un type inconnu.
-const TYPES_CONNUS: [&str; 13] = [
+const TYPES_CONNUS: [&str; 14] = [
     "entreprise",
     "invitation",
+    "invitation.annulation",
     "membre",
     "membre.role",
     "canal.creation",
@@ -174,6 +175,8 @@ impl Journal {
              CREATE TABLE IF NOT EXISTS invitations (
                code_hash TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, role TEXT NOT NULL,
                expire INTEGER NOT NULL, utilisee_par TEXT);
+             -- Invitations annulées (ADR 0008), dérivé des événements « invitation.annulation ».
+             CREATE TABLE IF NOT EXISTS invitations_annulees (code_hash TEXT PRIMARY KEY);
              -- Le journal est en ajout seul : toute modification ou suppression est refusée.
              CREATE TRIGGER IF NOT EXISTS pas_de_modif BEFORE UPDATE ON evenements
                BEGIN SELECT RAISE(ABORT, 'journal en ajout seul'); END;
@@ -491,10 +494,16 @@ impl Journal {
                 if utilisee.is_some() {
                     return Err("code déjà utilisé".into());
                 }
+                if self.invitation_annulee(&sha256_hex(code.as_bytes()))? {
+                    return Err("invitation annulée".into());
+                }
                 if expire < now_ms() {
                     return Err("code expiré".into());
                 }
                 return Ok(Some(role));
+            }
+            "invitation.annulation" if ctx.responsable => {
+                self.admettre_annulation_d_invitation(corps)?
             }
             "membre.role" if ctx.responsable => self.admettre_changement_de_role(corps)?,
             "canal.creation" if ctx.responsable => {
@@ -597,6 +606,32 @@ impl Journal {
             _ => return Err(format!("type « {type_} » refusé pour cet auteur")),
         }
         Ok(None)
+    }
+
+    /// ADR 0008 : annule une invitation existante, ni utilisée ni déjà annulée.
+    fn admettre_annulation_d_invitation(&self, corps: &Value) -> Result<(), String> {
+        let h = corps["code_hash"].as_str().unwrap_or("");
+        let (_, _, utilisee) = self
+            .invitation(h)?
+            .ok_or("annulation : invitation inconnue")?;
+        if utilisee.is_some() {
+            return Err("annulation : invitation déjà utilisée".into());
+        }
+        if self.invitation_annulee(h)? {
+            return Err("annulation : invitation déjà annulée".into());
+        }
+        Ok(())
+    }
+
+    fn invitation_annulee(&self, code_hash: &str) -> Result<bool, String> {
+        self.db
+            .query_row(
+                "SELECT COUNT(*) FROM invitations_annulees WHERE code_hash=?1",
+                [code_hash],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n > 0)
+            .map_err(|e| e.to_string())
     }
 
     /// ADR 0007 : le rôle d'un membre existant passe de technicien à responsable
@@ -784,6 +819,10 @@ impl Journal {
                     )
                 })
             }
+            "invitation.annulation" => self.db.execute(
+                "INSERT INTO invitations_annulees (code_hash) VALUES (?1)",
+                params![corps["code_hash"].as_str()],
+            ),
             // Le rôle effectif d'un membre est celui de son dernier changement admis.
             "membre.role" => self.db.execute(
                 "UPDATE membres SET role=?1 WHERE cle=?2",
@@ -1082,6 +1121,73 @@ pub(crate) mod tests {
         );
         j.ajouter(&m.0, &m.1).unwrap();
         (j, d, (k, cle, h(&i)), (k2, cle2, h(&m)))
+    }
+
+    #[test]
+    fn annulation_d_invitation() {
+        let (mut j, d, k, cle, dernier) = entreprise_adoptee();
+        let i = invitation(&k, &cle, 2, &dernier, "TECH-0001", "technicien");
+        j.ajouter(&i.0, &i.1).unwrap();
+        let ch = sha256_hex(b"TECH-0001");
+        let annuler = |j: &mut Journal, seq: i64, prec: &str, ch: &str| {
+            let e = ev(
+                &k,
+                &cle,
+                seq,
+                Some(prec),
+                "invitation.annulation",
+                json!({"code_hash": ch, "apercu": "Invitation annulée"}),
+            );
+            j.ajouter(&e.0, &e.1).map(|_| h(&e))
+        };
+        // Code inconnu refusé.
+        let inconnu = sha256_hex(b"AUTRE");
+        assert!(annuler(&mut j, 3, &h(&i), &inconnu).is_err());
+        let a = annuler(&mut j, 3, &h(&i), &ch).unwrap();
+        // Double annulation refusée.
+        assert!(annuler(&mut j, 4, &a, &ch).is_err());
+        // L'adhésion avec le code annulé est refusée.
+        let (k2, cle2) = appareil();
+        let m = ev(
+            &k2,
+            &cle2,
+            0,
+            None,
+            "membre",
+            json!({"code":"TECH-0001","nom":"Bob"}),
+        );
+        assert_eq!(j.ajouter(&m.0, &m.1).unwrap_err(), "invitation annulée");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn annulation_refusee_au_technicien_et_si_deja_utilisee() {
+        let (mut j, d, resp, tech) = equipe_de_deux();
+        let (k2, cle2, prec2) = &tech;
+        let ch = sha256_hex(b"TECH-0001");
+        let e = ev(
+            k2,
+            cle2,
+            1,
+            Some(prec2),
+            "invitation.annulation",
+            json!({"code_hash": ch}),
+        );
+        assert!(j.ajouter(&e.0, &e.1).is_err());
+        let (k, cle, prec) = &resp;
+        let e = ev(
+            k,
+            cle,
+            3,
+            Some(prec),
+            "invitation.annulation",
+            json!({"code_hash": ch}),
+        );
+        assert_eq!(
+            j.ajouter(&e.0, &e.1).unwrap_err(),
+            "annulation : invitation déjà utilisée"
+        );
+        std::fs::remove_dir_all(d).unwrap();
     }
 
     fn changer_role(

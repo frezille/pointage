@@ -5,7 +5,9 @@ package org.pointage.app.ui
 import android.content.Intent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -58,7 +60,8 @@ import java.util.Locale
 
 /** Feuille du bas ouverte sur l'écran Équipe. */
 private sealed interface Feuille {
-    data class Invitation(val lien: String) : Feuille
+    data class Invitation(val lien: String, val empreinte: String?) : Feuille
+    data class Annulation(val empreinte: String, val expire: Long) : Feuille
     data class Role(val cle: String, val nom: String, val role: String, val depuis: Long) : Feuille
 }
 
@@ -96,12 +99,13 @@ fun Equipe(etat: Etat) {
                 item { SectionTitre("Invitations en cours") }
                 items(invitations, key = { it.empreinte }) { i ->
                     LigneEquipe("+", true, "Invitation", null, expireDans(i.expire), if (i.lien != null) "QR" else null,
-                        i.lien?.let { { feuille = Feuille.Invitation(it) } })
+                        i.lien?.let { { feuille = Feuille.Invitation(it, i.empreinte) } },
+                        if (responsable) { { etat.message = null; feuille = Feuille.Annulation(i.empreinte, i.expire) } } else null)
                 }
             }
             if (responsable) item {
                 if (feuille == null) etat.message?.let { Text(it, Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp), color = MaterialTheme.colorScheme.error, fontSize = 14.sp) }
-                Button({ etat.inviter { feuille = Feuille.Invitation(it) } }, Modifier.padding(16.dp, 14.dp, 16.dp, 16.dp).fillMaxWidth().height(48.dp),
+                Button({ etat.inviter { lien, empreinte -> feuille = Feuille.Invitation(lien, empreinte) } }, Modifier.padding(16.dp, 14.dp, 16.dp, 16.dp).fillMaxWidth().height(48.dp),
                     enabled = !etat.occupe,
                     shape = RoundedCornerShape(24.dp), colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Color.White)) {
                     Text("Inviter", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
@@ -118,7 +122,8 @@ fun Equipe(etat: Etat) {
         ) {
             Column(Modifier.navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 18.dp)) {
                 when (f) {
-                    is Feuille.Invitation -> ContenuInvitation(f.lien) { feuille = null }
+                    is Feuille.Invitation -> ContenuInvitation(etat, f) { feuille = null }
+                    is Feuille.Annulation -> ContenuAnnulation(etat, f) { feuille = null }
                     is Feuille.Role -> ContenuRole(etat, f) { feuille = null }
                 }
             }
@@ -127,13 +132,16 @@ fun Equipe(etat: Etat) {
 }
 
 /** Ligne d'équipe : avatar de 40 dp, titre (suffixe gris), détail gris, texte gris à droite. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun LigneEquipe(
     initiale: String, neutre: Boolean, titre: String, suffixe: String?, detail: String, droite: String?, clic: (() -> Unit)?,
+    appuiLong: (() -> Unit)? = null,
 ) {
     val cf = couleursFil()
     Row(
-        Modifier.fillMaxWidth().then(if (clic != null) Modifier.clickable(onClick = clic) else Modifier)
+        Modifier.fillMaxWidth()
+            .then(if (clic != null || appuiLong != null) Modifier.combinedClickable(onLongClick = appuiLong, onClick = { clic?.invoke() }) else Modifier)
             .padding(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -162,7 +170,8 @@ private fun BoutonFermer(fermer: () -> Unit) {
 
 /** QR de l'invitation, code lisible, partage du lien. */
 @Composable
-private fun ColumnScope.ContenuInvitation(lien: String, fermer: () -> Unit) {
+private fun ColumnScope.ContenuInvitation(etat: Etat, f: Feuille.Invitation, fermer: () -> Unit) {
+    val lien = f.lien
     val cf = couleursFil()
     val contexte = LocalContext.current
     val qr = remember(lien) { BarcodeEncoder().encodeBitmap(lien, BarcodeFormat.QR_CODE, 600, 600).asImageBitmap() }
@@ -179,7 +188,26 @@ private fun ColumnScope.ContenuInvitation(lien: String, fermer: () -> Unit) {
         colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Color.White)) {
         Text("Partager le lien", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
     }
+    if (f.empreinte != null && etat.role == "responsable") BoutonAnnuler(etat, f.empreinte, fermer)
     Box(Modifier.height(8.dp))
+    BoutonFermer(fermer)
+}
+
+/** « Annuler l'invitation » en texte orange ; le cœur refuse si l'invitation a déjà servi. */
+@Composable
+private fun BoutonAnnuler(etat: Etat, empreinte: String, fermer: () -> Unit) {
+    Text("Annuler l'invitation", Modifier.fillMaxWidth().clickable(enabled = !etat.occupe) { etat.annulerInvitation(empreinte, fermer) }
+        .padding(vertical = 14.dp), color = Orange, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+    etat.message?.let { Text(it, Modifier.fillMaxWidth(), color = MaterialTheme.colorScheme.error, fontSize = 13.sp, textAlign = TextAlign.Center) }
+}
+
+/** Feuille d'un appui long sur une invitation en cours. */
+@Composable
+private fun ContenuAnnulation(etat: Etat, f: Feuille.Annulation, fermer: () -> Unit) {
+    val cf = couleursFil()
+    Text("Invitation", color = cf.texte, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+    Text(expireDans(f.expire), Modifier.padding(bottom = 6.dp), color = cf.gris, fontSize = 13.sp)
+    BoutonAnnuler(etat, f.empreinte, fermer)
     BoutonFermer(fermer)
 }
 

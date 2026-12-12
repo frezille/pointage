@@ -2,6 +2,10 @@
 
 ## Non publié
 
+### Ajouté (annulation d'invitation)
+- Cœur : type `invitation.annulation` (ADR 0008), émis par un responsable ; l'adhésion avec un code annulé est refusée. Tests Rust (adhésion refusée après annulation, technicien refusé, code inconnu, double annulation, invitation déjà utilisée). Nœud et téléphones à mettre à jour ensemble.
+- Appli Android : appui long sur une invitation en cours (responsable) ouvre une feuille « Annuler l'invitation » ; le même bouton figure dans la feuille du QR. Les invitations annulées disparaissent de l'équipe, le type n'apparaît pas dans le fil. Aucune dépendance.
+
 ### Ajouté (invitation et rôles)
 - Cœur : type `membre.role` (ADR 0007), changement de rôle par un responsable ; le rôle effectif sert à toutes les vérifications. Tests Rust (promotion puis chantier, rétrogradation, technicien refusé, dernier responsable, cible inconnue ou nœud, rôle identique). `membres()` renvoie aussi la date d'adhésion. Nœud et téléphones à mettre à jour ensemble.
 - Appli Android : « Inviter » crée tout de suite une invitation technicien et ouvre une feuille du bas avec le QR, le code et « Partager le lien » (plus de formulaire, plus de prénom d'invité) ; toucher un membre (responsable seulement) ouvre le choix du rôle ; le fil affiche « Marc devient responsable » en ligne système. Aucune dépendance.
