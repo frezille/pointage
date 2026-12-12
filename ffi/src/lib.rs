@@ -181,6 +181,18 @@ impl Appareil {
         Ok(self.j().recevoir(&lot)? as u32)
     }
 
+    /// Lot JSON lu sur le nœud : événements entiers et maillons (ADR 0012).
+    pub fn recevoir_lot(&self, lot_json: String) -> R<u32> {
+        let lot: Vec<serde_json::Value> = serde_json::from_str(&lot_json)
+            .map_err(|_| ErreurPointage::from("lot illisible".to_string()))?;
+        Ok(self.j().recevoir_lot(&lot)? as u32)
+    }
+
+    /// Chantiers clôturés dont des messages sont encore à charger.
+    pub fn canaux_en_attente(&self) -> R<Vec<String>> {
+        Ok(self.j().canaux_en_attente()?)
+    }
+
     pub fn confirmer(&self, hash: String) -> R<()> {
         Ok(self.j().confirmer(&hash)?)
     }

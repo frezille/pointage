@@ -21,6 +21,8 @@ class Synchro(
     private val appareil: Appareil,
     private val prefs: SharedPreferences,
     private val dossier: File,
+    /** Réseau non facturé à l'usage (Wi-Fi) : le rattrapage des chantiers clôturés peut s'y faire. */
+    private val reseauLibre: () -> Boolean = { false },
 ) {
 
     /**
@@ -98,6 +100,7 @@ class Synchro(
             if (rep.has("rejet")) error("Refusé par le nœud : ${rep.getString("rejet")}")
         }
         recevoir(r)
+        rattraper(r)
         donnerManquants(r)
         telechargerPhotos(r)
     }
@@ -170,15 +173,28 @@ class Synchro(
         }
     }
 
+    /** Lit la suite du journal ; les messages des chantiers clôturés arrivent en maillons (ADR 0012). */
     fun recevoir(r: Reseau) {
         val depuis = prefs.getLong("rang", 0)
         val auth = appareil.enteteAuth("GET /api/evenements")
-        val evs = JSONObject(r.get("/api/evenements?depuis=$depuis", mapOf("x-pointage-auth" to auth)))
+        val evs = JSONObject(r.get("/api/evenements?depuis=$depuis&differer=1", mapOf("x-pointage-auth" to auth)))
             .getJSONArray("evenements")
         if (evs.length() == 0) return
-        val lot = (0 until evs.length()).map { evs.getJSONObject(it) }
-        appareil.recevoir(lot.map { Envoi(it.getString("charge"), it.getString("sig")) })
-        prefs.edit().putLong("rang", lot.maxOf { it.getLong("rang") }).apply()
+        appareil.recevoirLot(evs.toString())
+        prefs.edit().putLong("rang", (0 until evs.length()).maxOf { evs.getJSONObject(it).getLong("rang") }).apply()
+    }
+
+    /**
+     * Comble les maillons : le fil affiché tout de suite, sinon un chantier par synchro en Wi-Fi, pour que
+     * l'historique finisse complet (le nœud ne peut pas cacher durablement un pointage derrière un maillon).
+     */
+    private fun rattraper(r: Reseau) {
+        val attente = appareil.canauxEnAttente()
+        val canal = canalAffiche?.takeIf { it in attente } ?: attente.firstOrNull()?.takeIf { reseauLibre() } ?: return
+        val chemin = "/api/evenements/canal/$canal"
+        val evs = JSONObject(r.get(chemin, mapOf("x-pointage-auth" to appareil.enteteAuth("GET $chemin"))))
+            .getJSONArray("evenements")
+        appareil.recevoirLot(evs.toString())
     }
 
     fun lot(envois: List<Envoi>) = JSONArray(envois.map {
@@ -206,6 +222,12 @@ class Synchro(
 class SynchroTravail(contexte: Context, params: WorkerParameters) : CoroutineWorker(contexte, params) {
     override suspend fun doWork(): Result = runCatching { synchroniserEtNotifier(applicationContext) }
         .fold({ Result.success() }, { Result.retry() })
+}
+
+/** Vrai sur un réseau non facturé à l'usage (Wi-Fi le plus souvent). */
+fun reseauLibre(contexte: Context): Boolean {
+    val cm = contexte.getSystemService(Context.CONNECTIVITY_SERVICE) as android.net.ConnectivityManager
+    return cm.activeNetwork != null && !cm.isActiveNetworkMetered
 }
 
 /** Dossier des photos de l'appareil : filesDir/fichiers/<sha256>. */

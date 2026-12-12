@@ -38,7 +38,7 @@ fun synchroniserEtNotifier(contexte: Context) {
     val prefs = contexte.getSharedPreferences("pointage", Context.MODE_PRIVATE)
     val appareil = Appareil.ouvrir(contexte.filesDir.path)
     val avant = evenements(appareil).map { it.optString("hash") }.toSet()
-    Synchro(appareil, prefs, dossierFichiers(contexte)).lancer()
+    Synchro(appareil, prefs, dossierFichiers(contexte)) { reseauLibre(contexte) }.lancer()
     if (avant.isEmpty() || Notifications.premierPlan) return
     val nouveaux = nouveauxDesAutres(avant, evenements(appareil), appareil.clePublique())
     if (nouveaux.isNotEmpty()) Notifications.afficher(contexte, appareil, nouveaux)

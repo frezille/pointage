@@ -137,6 +137,7 @@ async fn main() {
                 .route("/api/info", get(info))
                 .route("/api/qr", post(qr))
                 .route("/api/evenements", post(publier).get(lire))
+                .route("/api/evenements/canal/{canal}", get(lire_canal))
                 .route("/api/fichiers/manquants", get(fichiers_manquants))
                 .route(
                     "/api/fichiers/{hash}",
@@ -394,6 +395,8 @@ fn adopter(j: &mut Journal, lot: Vec<Envoi>) -> Value {
 #[derive(Deserialize)]
 struct Depuis {
     depuis: Option<i64>,
+    /// 1 : messages des chantiers clôturés en maillons (ADR 0012).
+    differer: Option<u8>,
 }
 
 /// Lecture du journal, réservée aux membres (requête signée).
@@ -412,10 +415,37 @@ async fn lire(
         log(format_args!("lecture refusée appareil={appareil} : {x}"));
         err(StatusCode::UNAUTHORIZED, x)
     })?;
-    let evs = j
-        .lire_depuis(q.depuis.unwrap_or(0))
-        .map_err(|x| err(StatusCode::INTERNAL_SERVER_ERROR, x))?;
+    let depuis = q.depuis.unwrap_or(0);
+    // Un appareil récent demande les messages des chantiers clôturés en maillons (ADR 0012).
+    let evs = if q.differer == Some(1) {
+        j.lire_depuis_differe(depuis)
+    } else {
+        j.lire_depuis(depuis)
+    }
+    .map_err(|x| err(StatusCode::INTERNAL_SERVER_ERROR, x))?;
     Ok(Json(json!({ "evenements": evs, "heure_noeud": now_ms() })))
+}
+
+/// Messages d'un chantier, en entier : l'appareil comble ses maillons à l'ouverture du fil.
+async fn lire_canal(
+    State(e): State<Etat>,
+    Path(canal): Path<String>,
+    h: HeaderMap,
+) -> Result<Json<Value>, Erreur> {
+    if !hash_valide(&canal) {
+        return Err(err(StatusCode::BAD_REQUEST, "chantier invalide"));
+    }
+    let j = e.lock().await;
+    let auth = h
+        .get("x-pointage-auth")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "authentification manquante"))?;
+    j.authentifier(auth, &format!("GET /api/evenements/canal/{canal}"))
+        .map_err(|x| err(StatusCode::UNAUTHORIZED, x))?;
+    let evs = j
+        .messages_du_canal(&canal)
+        .map_err(|x| err(StatusCode::INTERNAL_SERVER_ERROR, x))?;
+    Ok(Json(json!({ "evenements": evs })))
 }
 
 /// Vérifie l'en-tête d'un membre pour « METHODE /api/fichiers/{hash} » et

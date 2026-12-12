@@ -95,6 +95,10 @@ fun Fil(etat: Etat, canal: String) {
             contentPadding = androidx.compose.foundation.layout.PaddingValues(10.dp),
         ) {
             etat.message?.let { item { Text(it, color = MaterialTheme.colorScheme.error) } }
+            // Chantier clôturé dont les messages ne sont pas encore là (ADR 0012).
+            if (chantier?.clos == true && etat.messagesEnAttente(canal)) {
+                item { Text(if (etat.occupe) "Chargement des messages…" else "Messages à charger : ↻", color = couleursFil().gris, fontSize = 14.sp) }
+            }
             itemsIndexed(evs, key = { _, e -> e.optString("hash") }) { i, e ->
                 val prec = evs.getOrNull(i - 1)
                 val jour = jourDe(e)
