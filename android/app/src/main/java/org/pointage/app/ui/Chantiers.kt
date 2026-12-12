@@ -8,12 +8,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.sp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
@@ -69,11 +75,13 @@ fun Chantiers(etat: Etat) {
     var nouveau by remember { mutableStateOf(false) }
     val liste = etat.chantiers()
     Scaffold(
-        topBar = { BarreHaute("Pointage", etat.entreprise, null, etat) },
+        topBar = { BarreHaute("Chantiers", etat.entreprise, null, etat) },
         bottomBar = { BarreBasse(etat) },
+        containerColor = couleursFil().fond,
         floatingActionButton = {
             if (etat.role == "responsable") {
-                FloatingActionButton({ nouveau = true }, containerColor = Cobalt, contentColor = Color.White) {
+                FloatingActionButton({ nouveau = true }, containerColor = Orange, contentColor = Color.White,
+                    shape = RoundedCornerShape(16.dp), modifier = Modifier.size(52.dp)) {
                     Icon(Pictos.plus, "Nouveau chantier")
                 }
             }
@@ -95,30 +103,57 @@ fun Chantiers(etat: Etat) {
 
 @Composable
 private fun LigneChantier(etat: Etat, c: Chantier) {
+    val cf = couleursFil()
     val dernier = etat.fil(c.id).lastOrNull()
+    val nonLus = etat.nonLus(c.id)
+    val lu = nonLus == 0
     Row(
-        Modifier.fillMaxWidth().clickable { etat.vue = Vue.Fil(c.id) }.padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        Modifier.fillMaxWidth().alpha(if (c.clos) 0.55f else 1f)
+            .clickable { etat.vue = Vue.Fil(c.id) }.padding(horizontal = 16.dp, vertical = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Box(
-            Modifier.size(48.dp).background(if (c.clos) Color.Gray else Cobalt, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) { Text(c.client.take(1).uppercase(), color = Color.White, fontWeight = FontWeight.SemiBold) }
-        Column(Modifier.weight(1f)) {
-            Text(c.client, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            Text(
-                dernier?.let { apercu(etat, it) } ?: c.detail,
-                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1, overflow = TextOverflow.Ellipsis,
-            )
+        Box(Modifier.size(44.dp).background(cf.avatar, CircleShape), contentAlignment = Alignment.Center) {
+            Text(c.client.take(1).uppercase(), color = cf.initiale, fontWeight = FontWeight.SemiBold)
         }
-        Column(horizontalAlignment = Alignment.End) {
-            Text(jourCourt(c.dernier), style = MaterialTheme.typography.bodySmall)
-            if (c.clos) Text("clôturé", style = MaterialTheme.typography.bodySmall)
+        Column(Modifier.weight(1f)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Bottom) {
+                Text(c.client, Modifier.weight(1f), color = cf.texte, fontSize = 16.sp,
+                    fontWeight = if (lu) FontWeight.Normal else FontWeight.Bold,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(heureListe(dernier?.optLong("ts") ?: c.dernier), color = if (lu) cf.gris else Orange, fontSize = 12.sp)
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    if (c.clos) "Chantier clôturé" else dernier?.let { apercuListe(etat, it) } ?: c.detail,
+                    Modifier.weight(1f), color = if (lu) cf.gris else cf.texte, fontSize = 14.sp,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                if (!lu) Text(
+                    nonLus.toString(),
+                    Modifier.defaultMinSize(minWidth = 20.dp).height(20.dp)
+                        .background(Orange, RoundedCornerShape(10.dp)).padding(horizontal = 6.dp),
+                    color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold,
+                    lineHeight = 20.sp, textAlign = TextAlign.Center,
+                )
+            }
         }
     }
-    HorizontalDivider()
+    HorizontalDivider(color = cf.trait)
+}
+
+/** Aperçu de la liste : « Marc : … », « Vous : … », pointage en « Pointage 7 h 30 – 12 h 00 ». */
+private fun apercuListe(etat: Etat, e: JSONObject): String {
+    val type = e.optString("type")
+    if (type.startsWith("canal.") || type == "correction") return apercu(etat, e, vous = true)
+    val auteur = e.optString("auteur")
+    val qui = if (auteur == etat.moi) "Vous" else etat.nom(auteur)
+    val c = e.optJSONObject("corps") ?: JSONObject()
+    val texte = if (type == "pointage.journee") {
+        val dep = c.optJSONObject("depart")?.optLong("heure") ?: 0L
+        val ret = c.optJSONObject("retour")?.optLong("heure") ?: 0L
+        "Pointage ${heureEspacee(dep)} – ${heureEspacee(ret)}"
+    } else c.optString("apercu").ifBlank { "contenu à mettre à jour" }
+    return "$qui : $texte"
 }
 
 /** Une ligne de résumé d'un événement, pour la liste des chantiers. */

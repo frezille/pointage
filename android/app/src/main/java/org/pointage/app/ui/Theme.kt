@@ -11,6 +11,7 @@ import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+// Palette des maquettes, à respecter exactement ; couleursFil() donne les variantes sombre et claire.
 // Couleurs des maquettes : barre cobalt, orange haute visibilité pour le pointage.
 val Cobalt = Color(0xFF1A47C9)
 val Orange = Color(0xFFFF6A13)
@@ -20,15 +21,18 @@ val FondOrange = Color(0xFFFFF1E8)
 class CouleursFil(
     val fond: Color, val mesBulles: Color, val autresBulles: Color, val texte: Color, val gris: Color,
     val saisie: Color, val champ: Color,
+    val trait: Color, val avatar: Color, val initiale: Color, val barreBasse: Color,
 ) {
     companion object {
         val Sombre = CouleursFil(
             Color(0xFF151A22), Color(0xFF26324A), Color(0xFF20252E), Color(0xFFE8EBF1), Color(0xFF9AA3B2),
             Color(0xFF11151C), Color(0xFF1E2430),
+            Color(0xFF20252E), Color(0xFF26324A), Color(0xFFC9D4F5), Color(0xFF11151C),
         )
         val Claire = CouleursFil(
             Color(0xFFF4F5F7), Color(0xFFDFE6F7), Color(0xFFFFFFFF), Color(0xFF141821), Color(0xFF5D6675),
             Color(0xFFFFFFFF), Color(0xFFECEEF2),
+            Color(0xFFE3E6EA), Color(0xFFDFE6F7), Color(0xFF1A47C9), Color(0xFFFFFFFF),
         )
     }
 }
@@ -40,10 +44,19 @@ fun couleursFil(): CouleursFil = if (isSystemInDarkTheme()) CouleursFil.Sombre e
 
 @Composable
 fun Theme(contenu: @Composable () -> Unit) {
+    val cf = couleursFil()
     val couleurs = if (isSystemInDarkTheme()) {
-        darkColorScheme(primary = Color(0xFF8FB0FF), secondary = Orange)
+        darkColorScheme(
+            primary = Color(0xFF8FB0FF), secondary = Orange,
+            background = cf.fond, surface = cf.fond, onBackground = cf.texte, onSurface = cf.texte,
+            onSurfaceVariant = cf.gris, outlineVariant = cf.trait,
+        )
     } else {
-        lightColorScheme(primary = Cobalt, secondary = Orange)
+        lightColorScheme(
+            primary = Cobalt, secondary = Orange,
+            background = cf.fond, surface = cf.fond, onBackground = cf.texte, onSurface = cf.texte,
+            onSurfaceVariant = cf.gris, outlineVariant = cf.trait,
+        )
     }
     MaterialTheme(colorScheme = couleurs, content = contenu)
 }
@@ -68,3 +81,17 @@ fun heureEspacee(ms: Long): String = fHeureEspacee.format(Instant.ofEpochMilli(m
 
 /** « 6 h 15 » : durée sur site du fil. */
 fun hmEspace(min: Long): String = "${min / 60} h ${(min % 60).toString().padStart(2, '0')}"
+
+private val fHeureCourte = DateTimeFormatter.ofPattern("H:mm", fr)
+private val fSemaine = DateTimeFormatter.ofPattern("EEE", fr)
+
+/** Heure de la liste des chantiers : « 9:12 » aujourd'hui, « hier », sinon le jour abrégé (« lun. »). */
+fun heureListe(ms: Long): String {
+    val t = Instant.ofEpochMilli(ms).atZone(zone)
+    val aujourdhui = java.time.LocalDate.now(zone)
+    return when (t.toLocalDate()) {
+        aujourdhui -> fHeureCourte.format(t)
+        aujourdhui.minusDays(1) -> "hier"
+        else -> fSemaine.format(t)
+    }
+}

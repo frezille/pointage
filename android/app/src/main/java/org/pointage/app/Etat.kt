@@ -55,6 +55,10 @@ class Etat(app: Application) : AndroidViewModel(app) {
         private set
     var vue by mutableStateOf<Vue>(Vue.Chantiers)
 
+    /** Dernier événement vu (hash) par chantier, gardé sur ce téléphone seulement. */
+    var vus by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
+
     /** Réveils : null tant qu'on ne sait pas, false s'il n'y a aucun distributeur UnifiedPush. */
     var notifications by mutableStateOf<Arriere.Mode?>(null)
 
@@ -78,6 +82,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
         // Adhésion interrompue : la genèse attendue est gardée dans les réglages.
         prefs.getString("entreprise_attendue", null)?.let { appareil.attendreEntreprise(it) }
         recharger()
+        initialiserVus()
         if (noeud != null || boite != null) {
             Synchro.planifier(app)
             synchroniser()
@@ -102,6 +107,29 @@ class Etat(app: Application) : AndroidViewModel(app) {
         role = appareil.role()
         entreprise = appareil.entreprise()
     }
+
+    /** Mise à jour de l'appli : l'historique existant est déjà lu, seules les nouveautés comptent (une seule fois). */
+    private fun initialiserVus() {
+        if (!prefs.getBoolean("vus_initialises", false)) {
+            val ed = prefs.edit().putBoolean("vus_initialises", true)
+            for (c in chantiers()) {
+                if (!prefs.contains("vu_${c.id}")) fil(c.id).lastOrNull()?.let { ed.putString("vu_${c.id}", it.optString("hash")) }
+            }
+            ed.apply()
+        }
+        vus = prefs.all.filterKeys { it.startsWith("vu_") }
+            .mapNotNull { (k, v) -> (v as? String)?.let { k.removePrefix("vu_") to it } }.toMap()
+    }
+
+    /** Le fil est affiché : tout ce qu'il contient est lu. */
+    fun marquerVu(canal: String) {
+        val dernier = fil(canal).lastOrNull()?.optString("hash") ?: return
+        if (vus[canal] == dernier) return
+        prefs.edit().putString("vu_$canal", dernier).apply()
+        vus = vus + (canal to dernier)
+    }
+
+    fun nonLus(canal: String): Int = compterNonLus(fil(canal), vus[canal], moi)
 
     private fun lancer(action: suspend () -> Unit) {
         if (occupe) return

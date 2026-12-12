@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### Ajouté (chantiers non lus)
+- Appli Android : liste des chantiers selon la maquette validée (palette exacte, sombre et claire dans `CouleursFil`, barre basse en simple ligne sans indicateur Material), ligne avec avatar, auteur et aperçu du dernier événement, heure (H:mm, « hier », jour abrégé), chantier clos estompé. Non lus : messages, photos et pointages d'autres auteurs après le dernier vu (hash par chantier dans les réglages du téléphone, mis à jour fil ouvert), nom en gras, heure et pastille orange, total sur l'onglet Chantiers. À la mise à jour, l'historique existant est marqué lu une seule fois.
+
 ### Ajouté (fil en bulles)
 - Appli Android : fil sobre façon messagerie. Bulles neutres (coin côté auteur réduit, ni bordure ni ombre), nom de l'auteur en gris au-dessus au changement d'auteur, séparateurs de jour (Aujourd'hui, Hier) en simple texte, heure (et date si pas aujourd'hui) au toucher, statut de mes événements en bas à droite de la bulle (horloge en attente, coche envoyé : confirmé par le nœud ou déposé dans la boîte). Pointage en bulle ordinaire : point orange, « 7 h 30 – 16 h 45 », temps sur site dessous, détail au toucher, annulé = heures barrées ; appui long : corriger ou annuler. Photo aux coins arrondis dans la bulle. Cœur : `Journal::envoyes`, pont : `statuts_envoi`. Pas de « reçu par les autres » (demanderait un accusé dans le journal).
 
