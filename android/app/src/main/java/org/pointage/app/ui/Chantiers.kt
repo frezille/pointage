@@ -136,7 +136,7 @@ private fun LigneChantier(etat: Etat, c: Chantier) {
 /** Aperçu de la liste : « Marc : … », « Vous : … », pointage en « Pointage 7 h 30 – 12 h 00 ». */
 private fun apercuListe(etat: Etat, e: JSONObject): String {
     val type = e.optString("type")
-    if (type.startsWith("canal.") || type == "correction") return apercu(etat, e, vous = true)
+    if (type.startsWith("canal.") || type == "correction" || type == "membre.role") return apercu(etat, e, vous = true)
     val auteur = e.optString("auteur")
     val qui = if (auteur == etat.moi) "Vous" else etat.nom(auteur)
     val c = e.optJSONObject("corps") ?: JSONObject()
@@ -160,6 +160,7 @@ fun apercu(etat: Etat, e: JSONObject, vous: Boolean = false): String {
         "pointage.journee" -> "$qui : pointage du ${c.optString("jour")}"
         "correction" -> "$qui : correction (${c.optString("motif")})"
         "pointage" -> "$qui : pointage"
+        "membre.role" -> c.optString("apercu").ifBlank { "Rôle modifié" }
         else -> "$qui : ${c.optString("apercu").ifBlank { "contenu à mettre à jour" }}"
     }
 }

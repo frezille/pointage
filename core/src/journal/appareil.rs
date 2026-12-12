@@ -308,13 +308,18 @@ impl Journal {
             .collect())
     }
 
-    /// (clé, prénom, rôle) de chaque membre.
-    pub fn membres(&self) -> Result<Vec<(String, String, String)>, String> {
+    /// (clé, prénom, rôle effectif, ts de l'adhésion en ms) de chaque membre.
+    pub fn membres(&self) -> Result<Vec<(String, String, String, i64)>, String> {
         let mut st = self
             .db
-            .prepare("SELECT cle, nom, role FROM membres ORDER BY depuis")
+            .prepare(
+                "SELECT m.cle, m.nom, m.role, COALESCE(
+                    (SELECT json_extract(e.charge,'$.ts') FROM evenements e
+                     WHERE e.auteur=m.cle AND e.seq=0), m.depuis)
+                 FROM membres m ORDER BY m.depuis",
+            )
             .map_err(|e| e.to_string())?;
-        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
             .map_err(|e| e.to_string())?
             .collect::<Result<_, _>>()
             .map_err(|e| e.to_string())

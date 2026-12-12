@@ -49,7 +49,7 @@ Tous les réglages d'installation sont dans `.env`, qui n'est jamais versionné.
 2. Dans l'appli, ouvre l'engrenage (Paramètres), section « Synchronisation », et choisis « Inviter le nœud ». L'appli affiche un code.
 3. Mets ce code dans `.env` (`POINTAGE_INVITATION=…`), puis `docker compose up -d`. À la synchro suivante, le nœud reçoit l'entreprise et la rejoint. `docker logs pointage` le confirme (« nœud rattaché »).
 
-**Inviter.** Dans l'onglet « Équipe », le responsable touche « Inviter » et choisit technicien ou responsable ; les invitations en cours restent listées, et toucher l'une d'elles créée sur ce téléphone réaffiche son QR. L'appli affiche un QR, le code et un lien à partager. L'autre appareil scanne le QR (avec l'appareil photo, ou avec « Scanner un QR » dans « Rejoindre »), ou bien saisit le code. Chaque code est à usage unique et valable 72 h. Le format du lien est décrit dans [l'ADR 0001](docs/decisions/0001-format-invitation.md).
+**Inviter.** Dans l'onglet « Équipe », le responsable touche « Inviter » : une feuille affiche aussitôt le QR, le code et « Partager le lien ». L'invité arrive technicien ; le responsable change son rôle en touchant son nom dans l'équipe. Les invitations en cours restent listées, et toucher l'une d'elles créée sur ce téléphone réaffiche son QR. L'autre appareil scanne le QR (avec l'appareil photo, ou avec « Scanner un QR » dans « Rejoindre »), ou bien saisit le code. Chaque code est à usage unique et valable 72 h. Le format du lien est décrit dans [l'ADR 0001](docs/decisions/0001-format-invitation.md).
 
 Une fois l'appareil inscrit, « Ajouter à l'écran d'accueil » installe l'appli.
 

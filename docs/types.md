@@ -18,6 +18,7 @@ Référence des types du journal (format v2). Les règles d'admission font foi d
 | `entreprise` | genèse, puis responsable | `nom`, `responsable` (genèse) |
 | `invitation` | responsable | `code_hash`, `role` (responsable, technicien, noeud), `expire` |
 | `membre` | nouvel appareil | `code`, `nom` |
+| `membre.role` | responsable | `membre` (clé visée), `role` (`technicien` ou `responsable`), `apercu` ; ADR 0007 : cible membre existant (pas le nœud), rôle différent, jamais le dernier responsable |
 | `canal.creation` | responsable | `client`, `site`, `equipement`, `motif` |
 | `canal.cloture`, `canal.reouverture` | responsable | `canal` |
 | `pointage` | terrain | `evenement` (7 boutons), `canal`, `lieu` au départ |

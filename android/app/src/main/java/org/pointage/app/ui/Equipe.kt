@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package org.pointage.app.ui
 
 import android.content.Intent
@@ -7,6 +9,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -15,19 +18,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -38,7 +40,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.zxing.BarcodeFormat
@@ -46,18 +51,26 @@ import com.journeyapps.barcodescanner.BarcodeEncoder
 import org.pointage.app.Etat
 import org.pointage.app.InvitationEnCours
 import org.pointage.app.Vue
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Locale
 
-/** Invitation ouverte dans le dialogue : une nouvelle, ou une invitation en cours dont le lien est connu. */
-private data class Ouverte(val prenom: String, val role: String, val lien: String?)
+/** Feuille du bas ouverte sur l'écran Équipe. */
+private sealed interface Feuille {
+    data class Invitation(val lien: String) : Feuille
+    data class Role(val cle: String, val nom: String, val role: String, val depuis: Long) : Feuille
+}
 
-/** Les membres de l'entreprise et les invitations en cours ; le responsable y invite de nouveaux appareils. */
+/** Les membres de l'entreprise et les invitations en cours ; le responsable invite et change les rôles. */
 @Composable
 fun Equipe(etat: Etat) {
     val cf = couleursFil()
-    var ouverte by remember { mutableStateOf<Ouverte?>(null) }
+    var feuille by remember { mutableStateOf<Feuille?>(null) }
     val membres = remember(etat.evenements) { etat.appareil.membres().sortedBy { it.role == "noeud" } }
     val activite = remember(etat.evenements) { etat.derniereActivite() }
     val invitations = remember(etat.evenements) { etat.invitationsEnCours() }
+    val responsable = etat.role == "responsable"
     Scaffold(
         topBar = {
             BarreHaute("Équipe", "${etat.entreprise} · ${membres.size} membre${if (membres.size > 1) "s" else ""}", null, etat,
@@ -72,29 +85,45 @@ fun Equipe(etat: Etat) {
                 if (m.role == "noeud") {
                     LigneEquipe("N", true, "Nœud de l'entreprise", null, "Archive et relais", "relié", null)
                 } else {
+                    val clic = if (responsable && m.cle != etat.moi) {
+                        { etat.message = null; feuille = Feuille.Role(m.cle, m.nom, m.role, m.depuis) }
+                    } else null
                     LigneEquipe(m.nom.take(1).uppercase(), false, m.nom, if (m.cle == etat.moi) " · vous" else null,
-                        m.role.replaceFirstChar { it.uppercase() }, activite[m.cle]?.let { activite(it) }, null)
+                        m.role.replaceFirstChar { it.uppercase() }, activite[m.cle]?.let { activite(it) }, clic)
                 }
             }
             if (invitations.isNotEmpty()) {
                 item { SectionTitre("Invitations en cours") }
                 items(invitations, key = { it.empreinte }) { i ->
-                    val role = i.role.replaceFirstChar { it.uppercase() }
-                    LigneEquipe((i.prenom ?: "I").take(1).uppercase(), true, i.prenom ?: "Invitation", null,
-                        "$role · ${expireDans(i.expire)}", if (i.lien != null) "QR" else null,
-                        i.lien?.let { { ouverte = Ouverte(i.prenom.orEmpty(), i.role, it) } })
+                    LigneEquipe("+", true, "Invitation", null, expireDans(i.expire), if (i.lien != null) "QR" else null,
+                        i.lien?.let { { feuille = Feuille.Invitation(it) } })
                 }
             }
-            if (etat.role == "responsable") item {
-                etat.message?.let { Text(it, Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp), color = MaterialTheme.colorScheme.error, fontSize = 14.sp) }
-                Button({ ouverte = Ouverte("", "technicien", null) }, Modifier.padding(16.dp, 14.dp, 16.dp, 16.dp).fillMaxWidth().height(48.dp),
+            if (responsable) item {
+                if (feuille == null) etat.message?.let { Text(it, Modifier.padding(16.dp, 12.dp, 16.dp, 0.dp), color = MaterialTheme.colorScheme.error, fontSize = 14.sp) }
+                Button({ etat.inviter { feuille = Feuille.Invitation(it) } }, Modifier.padding(16.dp, 14.dp, 16.dp, 16.dp).fillMaxWidth().height(48.dp),
+                    enabled = !etat.occupe,
                     shape = RoundedCornerShape(24.dp), colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Color.White)) {
                     Text("Inviter", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
                 }
             }
         }
     }
-    ouverte?.let { o -> DialogueInvitation(etat, o) { ouverte = null } }
+    feuille?.let { f ->
+        ModalBottomSheet(
+            onDismissRequest = { feuille = null }, containerColor = cf.feuille,
+            dragHandle = {
+                Box(Modifier.padding(top = 10.dp, bottom = 12.dp).size(36.dp, 4.dp).background(cf.interrupteurOff, RoundedCornerShape(2.dp)))
+            },
+        ) {
+            Column(Modifier.navigationBarsPadding().padding(start = 16.dp, end = 16.dp, bottom = 18.dp)) {
+                when (f) {
+                    is Feuille.Invitation -> ContenuInvitation(f.lien) { feuille = null }
+                    is Feuille.Role -> ContenuRole(etat, f) { feuille = null }
+                }
+            }
+        }
+    }
 }
 
 /** Ligne d'équipe : avatar de 40 dp, titre (suffixe gris), détail gris, texte gris à droite. */
@@ -123,49 +152,67 @@ private fun LigneEquipe(
     HorizontalDivider(color = cf.trait)
 }
 
+/** Bouton « Fermer » commun aux deux feuilles. */
 @Composable
-private fun DialogueInvitation(etat: Etat, depart: Ouverte, fermer: () -> Unit) {
+private fun BoutonFermer(fermer: () -> Unit) {
     val cf = couleursFil()
-    var prenom by remember { mutableStateOf(depart.prenom) }
-    var role by remember { mutableStateOf(depart.role) }
-    var lien by remember { mutableStateOf(depart.lien) }
+    Button(fermer, Modifier.fillMaxWidth().height(44.dp), shape = RoundedCornerShape(22.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = cf.champ, contentColor = cf.texte)) { Text("Fermer", fontSize = 15.sp) }
+}
+
+/** QR de l'invitation, code lisible, partage du lien. */
+@Composable
+private fun ColumnScope.ContenuInvitation(lien: String, fermer: () -> Unit) {
+    val cf = couleursFil()
     val contexte = LocalContext.current
-    AlertDialog(
-        onDismissRequest = fermer,
-        containerColor = cf.feuille, titleContentColor = cf.texte, textContentColor = cf.texte,
-        title = { Text("Inviter") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                val l = lien
-                if (l == null) {
-                    Champ(prenom, { prenom = it }, libelle = "Prénom")
-                    for (r in listOf("technicien", "responsable")) {
-                        Row(Modifier.selectable(role == r, onClick = { role = r }), verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(role == r, { role = r }, colors = RadioButtonDefaults.colors(selectedColor = Orange, unselectedColor = cf.gris))
-                            Text(r, color = cf.texte)
-                        }
-                    }
-                } else {
-                    Text(listOf(prenom.trim(), role).filter { it.isNotEmpty() }.joinToString(", ") + ", à usage unique.", color = cf.gris)
-                    Text(l.substringAfter("rejoindre=").substringBefore('&'), color = cf.texte)
-                    val qr = remember(l) { BarcodeEncoder().encodeBitmap(l, BarcodeFormat.QR_CODE, 600, 600).asImageBitmap() }
-                    Image(qr, "QR", Modifier.fillMaxWidth().aspectRatio(1f))
-                }
-            }
-        },
-        confirmButton = {
-            val l = lien
-            if (l == null) {
-                TextButton({ etat.inviter(role, prenom) { lien = it } }, enabled = prenom.isNotBlank() && !etat.occupe,
-                    colors = ButtonDefaults.textButtonColors(contentColor = Orange, disabledContentColor = cf.gris)) { Text("Créer") }
-            } else {
-                TextButton({
-                    val envoi = Intent(Intent.ACTION_SEND).setType("text/plain")
-                        .putExtra(Intent.EXTRA_TEXT, "Salut ${prenom.trim()}, rejoins l'équipe : $l".replace("Salut , ", "Salut, "))
-                    contexte.startActivity(Intent.createChooser(envoi, "Partager"))
-                }, colors = ButtonDefaults.textButtonColors(contentColor = Orange)) { Text("Partager") }
-            }
-        },
-        dismissButton = { TextButton(fermer, colors = ButtonDefaults.textButtonColors(contentColor = cf.gris)) { Text("Fermer") } },
+    val qr = remember(lien) { BarcodeEncoder().encodeBitmap(lien, BarcodeFormat.QR_CODE, 600, 600).asImageBitmap() }
+    Image(qr, "QR", Modifier.align(Alignment.CenterHorizontally).padding(top = 6.dp, bottom = 12.dp).size(220.dp)
+        .clip(RoundedCornerShape(14.dp)).background(Color.White).padding(12.dp))
+    Text(lien.substringAfter("rejoindre=").substringBefore('&'), Modifier.fillMaxWidth(), color = cf.texte, fontSize = 20.sp,
+        fontWeight = FontWeight.SemiBold, fontFamily = FontFamily.Monospace, letterSpacing = 2.sp, textAlign = TextAlign.Center)
+    Text("À scanner avec Pointage · valable 72 h · arrive technicien", Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 14.dp),
+        color = cf.gris, fontSize = 13.sp, textAlign = TextAlign.Center)
+    Button({
+        val envoi = Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, "Rejoins l'équipe : $lien")
+        contexte.startActivity(Intent.createChooser(envoi, "Partager"))
+    }, Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(24.dp),
+        colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Color.White)) {
+        Text("Partager le lien", fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+    }
+    Box(Modifier.height(8.dp))
+    BoutonFermer(fermer)
+}
+
+
+/** Rôle d'un membre : toucher l'autre choix émet membre.role. */
+@Composable
+private fun ContenuRole(etat: Etat, m: Feuille.Role, fermer: () -> Unit) {
+    val cf = couleursFil()
+    val depuis = Instant.ofEpochMilli(m.depuis).atZone(ZoneId.systemDefault())
+        .format(DateTimeFormatter.ofPattern("d MMM", Locale.FRENCH))
+    Text(m.nom, color = cf.texte, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+    Text("Membre depuis le $depuis", Modifier.padding(bottom = 10.dp), color = cf.gris, fontSize = 13.sp)
+    val choix = listOf(
+        Triple("technicien", "Technicien", "Pointe, écrit, ajoute des photos"),
+        Triple("responsable", "Responsable", "En plus : crée et clôt les chantiers, invite, change les rôles"),
     )
+    for ((role, titre, detail) in choix) {
+        HorizontalDivider(color = cf.trait)
+        Row(
+            Modifier.fillMaxWidth().clickable(enabled = role != m.role && !etat.occupe) { etat.changerRole(m.cle, m.nom, role, fermer) }
+                .padding(horizontal = 4.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val actif = role == m.role
+            Box(Modifier.size(20.dp).border(2.dp, if (actif) Orange else cf.gris, CircleShape).padding(4.dp)
+                .background(if (actif) Orange else Color.Transparent, CircleShape))
+            Column(Modifier.weight(1f)) {
+                Text(titre, color = cf.texte, fontSize = 16.sp)
+                Text(detail, color = cf.gris, fontSize = 13.sp)
+            }
+        }
+    }
+    etat.message?.let { Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+    Box(Modifier.height(14.dp))
+    BoutonFermer(fermer)
 }

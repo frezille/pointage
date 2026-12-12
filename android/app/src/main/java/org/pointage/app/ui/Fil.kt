@@ -111,7 +111,7 @@ fun Fil(etat: Etat, canal: String) {
 private fun jourDe(e: JSONObject): LocalDate = Instant.ofEpochMilli(e.optLong("ts")).atZone(zone).toLocalDate()
 
 private fun estSysteme(e: JSONObject?) =
-    e?.optString("type") in setOf("canal.creation", "canal.cloture", "canal.reouverture", "correction")
+    e?.optString("type") in setOf("canal.creation", "canal.cloture", "canal.reouverture", "correction", "membre.role")
 
 /** Barre du bas : message, et le gros bouton Pointer tant que le champ est vide. */
 @Composable
@@ -163,7 +163,7 @@ private fun Bulle(etat: Etat, e: JSONObject, avecNom: Boolean, journees: Map<Str
     val qui = if (avecNom && !moi) etat.nom(auteur) else null
     val bascule = { deplie = !deplie }
     when (e.optString("type")) {
-        "canal.creation", "canal.cloture", "canal.reouverture", "correction" ->
+        "canal.creation", "canal.cloture", "canal.reouverture", "correction", "membre.role" ->
             Systeme(apercu(etat, e, vous = true), ts, deplie, bascule)
         "pointage.journee" -> {
             val j = journees[hash]

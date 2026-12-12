@@ -31,8 +31,8 @@ sealed interface Vue {
     data class Saisie(val canal: String, val corrige: Journee? = null, val jour: String? = null) : Vue
 }
 
-/** Invitation émise, ni expirée ni utilisée ; prénom et lien ne sont connus que sur l'appareil qui l'a créée. */
-data class InvitationEnCours(val empreinte: String, val role: String, val expire: Long, val prenom: String?, val lien: String?)
+/** Invitation émise, ni expirée ni utilisée ; le lien n'est connu que sur l'appareil qui l'a créée. */
+data class InvitationEnCours(val empreinte: String, val role: String, val expire: Long, val lien: String?)
 
 /** Un chantier, d'après les événements canal.* du journal. */
 data class Chantier(val id: String, val client: String, val detail: String, val clos: Boolean, val dernier: Long)
@@ -293,9 +293,9 @@ class Etat(app: Application) : AndroidViewModel(app) {
 
     /**
      * Invitation comme la PWA : seul le hash du code entre dans le journal, le code
-     * ne circule que dans le lien, valable 72 h.
+     * ne circule que dans le lien, valable 72 h. On arrive technicien : le rôle se change ensuite (ADR 0007).
      */
-    fun inviter(role: String, prenom: String, lien: (String) -> Unit) {
+    fun inviter(lien: (String) -> Unit) {
         // Sans nœud, l'hôte du lien est la boîte (b=1). La clé n'est que dans le fragment (#).
         val base = noeud ?: boite
         if (base == null) {
@@ -304,12 +304,19 @@ class Etat(app: Application) : AndroidViewModel(app) {
         }
         val cle = appareil.cleEntreprise()?.let { "&k=${cleEnBase64(it)}" } ?: ""
         val genre = if (noeud == null) "&b=1" else ""
-        inviterAvec(role) { code, id, empreinte ->
+        inviterAvec("technicien") { code, id, empreinte ->
             val url = "$base/#rejoindre=$code&e=$id$cle$genre&v=2"
-            // Gardés sur ce téléphone seulement (le prénom n'est pas dans le journal) pour réafficher le QR.
-            prefs.edit().putString("lien_$empreinte", url).putString("prenom_$empreinte", prenom.trim()).apply()
+            // Gardé sur ce téléphone seulement (le code n'est pas dans le journal) pour réafficher le QR.
+            prefs.edit().putString("lien_$empreinte", url).apply()
             lien(url)
         }
+    }
+
+    /** Change le rôle d'un membre (ADR 0007) ; le cœur refuse, par exemple, de retirer le dernier responsable. */
+    fun changerRole(cle: String, prenom: String, role: String, fini: () -> Unit) {
+        val corps = JSONObject().put("membre", cle).put("role", role)
+            .put("apercu", "$prenom devient $role")
+        emettre("membre.role", corps, fini)
     }
 
     /** Invitation « noeud » : seul le code est utile, il va dans POINTAGE_INVITATION du nœud. */
@@ -350,7 +357,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
             if (h in utilisees || expire <= maintenant) return@mapNotNull null
             val moi = e.optString("auteur") == moi
             InvitationEnCours(h, c.optString("role"), expire,
-                if (moi) prefs.getString("prenom_$h", null) else null, if (moi) prefs.getString("lien_$h", null) else null)
+                if (moi) prefs.getString("lien_$h", null) else null)
         }.sortedBy { it.expire }
     }
 
@@ -400,8 +407,9 @@ class Etat(app: Application) : AndroidViewModel(app) {
             it.optString("hash") == canal || it.optJSONObject("corps")?.optString("canal") == canal
         }
         val hashes = duCanal.map { it.optString("hash") }.toSet()
+        val creation = duCanal.firstOrNull()?.optLong("ts") ?: 0L
         return evenements.filter { e ->
-            e in duCanal || (e.optString("type") == "correction" && e.optJSONObject("corps")?.optString("ref") in hashes)
+            e in duCanal || (e.optString("type") == "membre.role" && e.optLong("ts") >= creation) || (e.optString("type") == "correction" && e.optJSONObject("corps")?.optString("ref") in hashes)
         }
     }
 

@@ -62,7 +62,10 @@ pub struct Reception {
 pub struct Membre {
     pub cle: String,
     pub nom: String,
+    /// Rôle effectif (ADR 0007).
     pub role: String,
+    /// Date d'adhésion, ms depuis 1970.
+    pub depuis: i64,
 }
 
 #[derive(uniffi::Record)]
@@ -297,7 +300,12 @@ impl Appareil {
             .j()
             .membres()?
             .into_iter()
-            .map(|(cle, nom, role)| Membre { cle, nom, role })
+            .map(|(cle, nom, role, depuis)| Membre {
+                cle,
+                nom,
+                role,
+                depuis,
+            })
             .collect())
     }
 
