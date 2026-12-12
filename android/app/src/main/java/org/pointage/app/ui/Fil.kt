@@ -32,7 +32,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -68,6 +74,12 @@ fun Fil(etat: Etat, canal: String) {
     val evs = etat.fil(canal)
     // Journées dans leur état courant (corrections appliquées), par hash d'origine.
     val journees = remember(evs.size) { etat.appareil.journeesDuCanal(canal).associateBy { it.hash } }
+    val parHash = remember(evs.size) { evs.associateBy { it.optString("hash") } }
+    // Journées annulées : une correction « annule » dans le journal suffit, la bulle reste.
+    val annulees = remember(evs.size) {
+        evs.filter { it.optString("type") == "correction" && it.optJSONObject("corps")?.optBoolean("annule") == true }
+            .map { it.optJSONObject("corps")?.optString("ref").orEmpty() }.toSet()
+    }
     var choix by remember { mutableStateOf<Journee?>(null) }
     val liste = rememberLazyListState()
     LaunchedEffect(evs.size) { if (evs.isNotEmpty()) liste.scrollToItem(evs.size - 1) }
@@ -106,11 +118,11 @@ fun Fil(etat: Etat, canal: String) {
                 if (nouveauJour) SeparateurJour(jour)
                 // Le nom ne s'affiche que quand l'auteur change (ou après un séparateur ou une ligne système).
                 val avecNom = nouveauJour || prec?.optString("auteur") != e.optString("auteur") || estSysteme(prec)
-                Bulle(etat, e, avecNom, journees) { choix = it }
+                Bulle(etat, e, avecNom, journees, parHash, annulees) { choix = it }
             }
         }
     }
-    choix?.let { j -> ActionsJournee(etat, j) { choix = null } }
+    choix?.let { j -> ActionsJournee(etat, j, chantier?.let { c -> listOf(c.client, c.detail).filter { it.isNotBlank() }.joinToString(" · ") }.orEmpty()) { choix = null } }
 }
 
 private fun jourDe(e: JSONObject): LocalDate = Instant.ofEpochMilli(e.optLong("ts")).atZone(zone).toLocalDate()
@@ -156,7 +168,10 @@ private fun BarreSaisie(etat: Etat, canal: String) {
 
 /** Un élément du fil : nom hors de la bulle (autres membres, au changement d'auteur), heure au toucher. */
 @Composable
-private fun Bulle(etat: Etat, e: JSONObject, avecNom: Boolean, journees: Map<String, Journee>, choisir: (Journee) -> Unit) {
+private fun Bulle(
+    etat: Etat, e: JSONObject, avecNom: Boolean, journees: Map<String, Journee>,
+    parHash: Map<String, JSONObject>, annulees: Set<String>, choisir: (Journee) -> Unit,
+) {
     val hash = e.optString("hash")
     val auteur = e.optString("auteur")
     val moi = auteur == etat.moi
@@ -168,12 +183,15 @@ private fun Bulle(etat: Etat, e: JSONObject, avecNom: Boolean, journees: Map<Str
     val qui = if (avecNom && !moi) etat.nom(auteur) else null
     val bascule = { deplie = !deplie }
     when (e.optString("type")) {
-        "canal.creation", "canal.cloture", "canal.reouverture", "correction", "membre.role" ->
-            Systeme(apercu(etat, e, vous = true), ts, deplie, bascule)
+        "correction" -> Systeme(phraseCorrection(etat, e, parHash[c.optString("ref")]), ts, deplie, bascule)
+        "canal.creation", "canal.cloture", "canal.reouverture", "membre.role" ->
+            Systeme(AnnotatedString(apercu(etat, e, vous = true)), ts, deplie, bascule)
         "pointage.journee" -> {
             val j = journees[hash]
-            Rangee(moi, qui, quand(ts) + if (moi && j != null) " · appui long pour corriger" else "", deplie) {
-                if (j != null) BullePointage(j, moi, envoye, deplie, bascule) { if (moi) choisir(j) }
+            // Toucher la bulle ouvre la feuille : mes pointages, ou tous si je suis responsable (règle du cœur).
+            val peutCorriger = moi || etat.role == "responsable"
+            Rangee(moi, qui, quand(ts), deplie) {
+                if (j != null && hash !in annulees) BullePointage(j, moi, envoye, deplie, bascule) { if (peutCorriger) choisir(j) }
                 else BullePointageAnnule(moi, envoye, c, bascule)
             }
         }
@@ -302,9 +320,31 @@ private fun BullePhoto(etat: Etat, moi: Boolean, envoye: Boolean, fichier: Strin
     }
 }
 
+/** Phrase de correction : « Vous avez corrigé le pointage du mer. 10 déc. · motif », date en couleur texte. */
+@Composable
+private fun phraseCorrection(etat: Etat, e: JSONObject, orig: JSONObject?): AnnotatedString {
+    val c = e.optJSONObject("corps") ?: JSONObject()
+    val verbe = if (c.optBoolean("annule")) "annulé" else "corrigé"
+    val auteur = e.optString("auteur")
+    val proprio = orig?.optString("auteur").orEmpty()
+    val jour = orig?.optJSONObject("corps")?.optString("jour")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
+    val debut = when {
+        auteur == etat.moi && (proprio == etat.moi || proprio.isEmpty()) -> "Vous avez $verbe le pointage"
+        auteur == etat.moi -> "Vous avez $verbe le pointage de ${etat.nom(proprio)}"
+        proprio == etat.moi -> "${etat.nom(auteur)} a $verbe votre pointage"
+        else -> "${etat.nom(auteur)} a $verbe le pointage de ${etat.nom(proprio)}"
+    }
+    val texte = couleursFil().texte
+    return buildAnnotatedString {
+        append(debut)
+        if (jour != null) { append(" du "); withStyle(SpanStyle(color = texte)) { append(jourCourt(jour)) } }
+        append(" · ${c.optString("motif")}")
+    }
+}
+
 /** Ligne système (création, clôture, correction) : texte gris centré, sans pastille. */
 @Composable
-private fun Systeme(texte: String, ts: Long, deplie: Boolean, bascule: () -> Unit) {
+private fun Systeme(texte: AnnotatedString, ts: Long, deplie: Boolean, bascule: () -> Unit) {
     Column(Modifier.pleine().clickable(onClick = bascule), horizontalAlignment = Alignment.CenterHorizontally) {
         Text(texte, Modifier.padding(vertical = 6.dp), fontSize = 13.sp, textAlign = TextAlign.Center,
             color = couleursFil().gris)
@@ -326,9 +366,10 @@ private fun Message(moi: Boolean, envoye: Boolean, texte: String, inconnu: Boole
 /** Point orange, la seule couleur de la bulle de pointage. */
 @Composable
 private fun LigneHeures(heures: String, barre: Boolean) {
+    val cf = couleursFil()
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-        Box(Modifier.size(7.dp).clip(CircleShape).background(Orange))
-        Text(heures, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = couleursFil().texte,
+        Box(Modifier.size(7.dp).clip(CircleShape).background(if (barre) Color(0xFF3A4250) else Orange))
+        Text(heures, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = if (barre) cf.gris else cf.texte,
             style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum"),
             textDecoration = if (barre) TextDecoration.LineThrough else null)
     }
@@ -341,11 +382,10 @@ private fun BullePointage(j: Journee, moi: Boolean, envoye: Boolean, deplie: Boo
     Coque(moi, envoye, bascule, actions) {
         Column {
             LigneHeures("${heureEspacee(j.depart)} – ${heureEspacee(j.retour)}", barre = false)
-            Text("${hmEspace(j.surSiteMin)} sur site", fontSize = 13.sp, color = gris)
+            Text("${hmEspace(j.surSiteMin)} sur site" + if (j.corrige) " · corrigé" else "", fontSize = 13.sp, color = gris)
             if (deplie) {
-                val corrige = if (j.corrige) " · corrigé : ${j.motifs.joinToString(", ")}" else ""
                 Text("Départ ${LIEUX[j.lieuDepart]?.lowercase()}, retour ${LIEUX[j.lieuRetour]?.lowercase()}" +
-                    " · trajets ${j.trajetAllerMin} / ${j.trajetRetourMin} min · pause ${j.pauseMin} min$corrige",
+                    " · trajets ${j.trajetAllerMin} / ${j.trajetRetourMin} min · pause ${j.pauseMin} min",
                     Modifier.padding(top = 2.dp), fontSize = 13.sp, color = gris)
             }
         }
@@ -366,27 +406,71 @@ private fun BullePointageAnnule(moi: Boolean, envoye: Boolean, corps: JSONObject
 }
 
 
-/** Corriger (nouvelle saisie qui remplace) ou annuler une journée, avec motif. */
+/** Feuille du bas : résumé de la journée, puis Corriger (saisie pré-remplie) ou Annuler la journée (avec motif). */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ActionsJournee(etat: Etat, j: Journee, fermer: () -> Unit) {
+private fun ActionsJournee(etat: Etat, j: Journee, chantier: String, fermer: () -> Unit) {
+    val cf = couleursFil()
     var motif by remember { mutableStateOf("") }
-    AlertDialog(
-        onDismissRequest = fermer,
-        title = { Text("Pointage du ${j.jour}") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Corriger ouvre la saisie. Pour annuler, donne un motif.")
-                Champ(motif, { motif = it }, libelle = "Motif de l'annulation")
+    var annulation by remember { mutableStateOf(false) }
+    val date = runCatching { jourCourt(LocalDate.parse(j.jour)) }.getOrDefault(j.jour)
+    val lieu = { l: String -> LIEUX[l]?.lowercase().orEmpty() }
+    val pilule = RoundedCornerShape(23.dp)
+    ModalBottomSheet(
+        onDismissRequest = fermer, containerColor = cf.feuille, scrimColor = cf.voile,
+        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+        dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 12.dp).size(36.dp, 4.dp).background(cf.interrupteurOff, RoundedCornerShape(2.dp))) },
+    ) {
+        Column(Modifier.navigationBarsPadding().padding(bottom = 16.dp)) {
+            Text("Pointage · $date", Modifier.padding(horizontal = 16.dp), color = cf.texte, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text(chantier, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), color = cf.gris, fontSize = 13.sp)
+            val tnum = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
+            Column(Modifier.padding(horizontal = 16.dp).pleine().clip(RoundedCornerShape(12.dp)).background(cf.fond).padding(12.dp)) {
+                Row(Modifier.pleine(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("${heureEspacee(j.depart)} – ${heureEspacee(j.retour)}", Modifier.weight(1f), color = cf.texte,
+                        fontSize = 20.sp, fontWeight = FontWeight.Bold, style = tnum)
+                    Text("${hmEspace(j.surSiteMin)} sur site", color = cf.texte, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, style = tnum)
+                }
+                Text("Départ ${lieu(j.lieuDepart)} · retour ${lieu(j.lieuRetour)}",
+                    Modifier.padding(top = 4.dp), color = cf.gris, fontSize = 13.sp, style = tnum)
+                Text("Pause ${hmCourt(j.pauseMin)} · trajets ${j.trajetAllerMin} / ${j.trajetRetourMin} min",
+                    Modifier.padding(top = 4.dp), color = cf.gris, fontSize = 13.sp, style = tnum)
             }
-        },
-        confirmButton = {
-            TextButton({ fermer(); etat.vue = Vue.Saisie(j.canal, j) }) { Text("Corriger") }
-        },
-        dismissButton = {
-            TextButton({
-                val corps = JSONObject().put("ref", j.hash).put("annule", true).put("motif", motif.trim())
-                etat.emettre("correction", corps) { fermer() }
-            }, enabled = motif.isNotBlank()) { Text("Annuler la journée") }
-        },
-    )
+            if (!annulation) {
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Bouton("Corriger", Orange, Color.White, pilule, true) { fermer(); etat.vue = Vue.Saisie(j.canal, j) }
+                    Bouton("Annuler la journée", cf.champ, cf.texte, pilule, true) { annulation = true }
+                    TextButton(fermer, Modifier.pleine().height(36.dp)) { Text("Fermer", color = cf.gris, fontSize = 15.sp) }
+                }
+            } else {
+                Champ(motif, { motif = it }, Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), indice = "Motif",
+                    aide = "Le pointage reste dans le journal, marqué annulé.")
+                Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Bouton("Annuler la journée", Orange, Color.White, pilule, motif.isNotBlank() && !etat.occupe) {
+                        val corps = JSONObject().put("ref", j.hash).put("annule", true).put("motif", motif.trim())
+                        etat.emettre("correction", corps) { fermer() }
+                    }
+                    TextButton({ annulation = false }, Modifier.pleine().height(36.dp)) { Text("Retour", color = cf.gris, fontSize = 15.sp) }
+                }
+            }
+        }
+    }
+}
+
+/** Pilule pleine largeur de la feuille ; grisée (40 %) quand elle est inactive. */
+@Composable
+private fun Bouton(texte: String, fond: Color, encre: Color, forme: RoundedCornerShape, actif: Boolean, clic: () -> Unit) {
+    Button(clic, Modifier.pleine().height(46.dp), enabled = actif, shape = forme,
+        colors = ButtonDefaults.buttonColors(containerColor = fond, contentColor = encre,
+            disabledContainerColor = fond.copy(alpha = 0.4f), disabledContentColor = encre.copy(alpha = 0.6f))) {
+        Text(texte, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    }
+}
+
+/** « 1 h » ou « 1 h 30 » ; « 45 min » sous l'heure. */
+private fun hmCourt(min: Long): String = when {
+    min < 60 -> "$min min"
+    min % 60 == 0L -> "${min / 60} h"
+    else -> hmEspace(min)
 }

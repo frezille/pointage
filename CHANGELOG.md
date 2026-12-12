@@ -5,6 +5,10 @@
 ### Corrigé (dates lisibles)
 - Console : les dates de pointage s'affichent « mar. 8 déc. » au lieu de « 2026-12-08 » (aperçu de la liste des chantiers, pointage annulé, détail, rapport). L'export CSV garde le format ISO, pour les tableurs.
 
+### Modifié (correction d'un pointage)
+- Appli Android : toucher un pointage (le mien, ou n'importe lequel pour un responsable, comme l'admission du cœur) ouvre une feuille du bas à la place du dialogue : résumé de la journée, « Corriger » (saisie pré-remplie), « Annuler la journée » (motif obligatoire). Même événement `correction` qu'avant.
+- Fil : la ligne de correction devient une phrase datée (« Vous avez corrigé le pointage du mer. 10 déc. · erreur », « Marc a corrigé le pointage de Léa du jeu. 11 déc. · motif »). Une journée annulée garde sa bulle (horaires barrés, point gris, « annulé ») ; « · corrigé » seulement si le cœur le marque.
+
 ### Ajouté (chantiers clôturés à la demande)
 - Nœud : `GET /api/evenements?differer=1` remplace les messages d'un chantier clôturé par des maillons (hash, auteur, seq, prec, type, canal), sauf le dernier événement d'un auteur ; `GET /api/evenements/canal/{canal}` rend ses messages en entier (ADR 0012).
 - Cœur : maillons posés à leur place dans la chaîne avec un rang réservé, comblés par le contenu s'il correspond, traversés par `verifier_tout` ; rattacher un nœud exige un historique complet. Tests (ordre identique à celui du nœud après comblement, maillon hors chaîne, type non différable, contenu qui ne correspond pas).
@@ -12,6 +16,12 @@
 
 ### Ajouté (console en direct)
 - Console : un événement admis par le nœud apparaît aussitôt. Attente longue `GET /api/console/attendre` (25 s au plus, réveillée à chaque admission) à la place du rechargement toutes les 30 s ; pendant la lecture d'un détail, le rechargement attend sa fermeture.
+
+### Ajouté (export des heures)
+- Appli Android, onglet Semaine : bouton rond d'export à côté de « Pointer », feuille « Exporter mes heures » (semaine affichée, mois en cours, mois précédent ; PDF ou CSV), partage par la feuille Android via un FileProvider limité à `cacheDir/exports/`. CSV identique à celui de la console (colonnes, « ; », CRLF, BOM, cellules neutralisées) ; PDF A4 avec PdfDocument (pagination, total, pied). Aucune dépendance.
+
+### Modifié (cœur)
+- Une journée n'est marquée « corrigée » (avec son motif) que si la correction vient d'un autre auteur que celui de la journée. Une auto-correction s'applique sans marque. Vaut pour la Semaine, la console et les exports. Tests Rust.
 
 ### Ajouté (console web du nœud)
 - Nœud : console web pour les responsables (ADR 0009), en lecture seule. Connexion par QR signé avec le téléphone (défi de 60 s, secret gardé par le navigateur, cookie HttpOnly Secure SameSite=Strict de 12 h, sessions en mémoire, rôle revérifié à chaque requête). Routes `/api/console/…` : défi, acceptation, session, données (heures calculées par le cœur), état (intégrité, place prise, sessions), photos, déconnexion, fermeture d'une session. Le défi est masqué dans les logs. Tests Rust (défi expiré, déjà utilisé, mauvais secret, session expirée, plafonds, cookie, QR).

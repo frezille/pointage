@@ -69,14 +69,20 @@ pub fn journees_effectives(evs: &[Value], auteur: Option<&str>) -> Vec<Journee> 
                 else {
                     continue;
                 };
-                j.corrige = true;
-                j.motifs.push(c["motif"].as_str().unwrap_or("").to_string());
+                // Seule la correction d'un autre auteur (un responsable) marque
+                // la journée : le technicien qui rectifie son propre pointage
+                // ne la signale pas comme corrigée.
+                let marquer = e["auteur"] != j.auteur.as_str();
+                if marquer {
+                    j.corrige = true;
+                    j.motifs.push(c["motif"].as_str().unwrap_or("").to_string());
+                }
                 if c["annule"] == true {
                     *annulee = true;
                 } else if let Some(mut r) =
                     Journee::depuis(&j.hash, &json!(j.auteur), &c["remplace"])
                 {
-                    r.corrige = true;
+                    r.corrige = marquer || j.corrige;
                     r.motifs = std::mem::take(&mut j.motifs);
                     *j = r;
                 }
@@ -156,7 +162,7 @@ mod tests {
         evs[3]["auteur"] = json!("autre");
         let mut remplace = evs[1]["corps"].clone();
         remplace["trajet_retour_min"] = json!(40);
-        evs.push(json!({"hash":"c1","auteur":"Q","type":"correction","corps":{"ref":"j2","motif":"trajet","remplace":remplace}}));
+        evs.push(json!({"hash":"c1","auteur":"R","type":"correction","corps":{"ref":"j2","motif":"trajet","remplace":remplace}}));
         evs.push(json!({"hash":"c2","auteur":"Q","type":"correction","corps":{"ref":"j3","motif":"doublon","annule":true}}));
 
         let js = journees_effectives(&evs, Some("Q"));
@@ -175,5 +181,26 @@ mod tests {
                 trajet_autre: 0
             }
         );
+    }
+
+    #[test]
+    fn auto_correction_appliquee_sans_marque() {
+        let m = 60_000;
+        let mut evs = vec![journee(
+            "j1",
+            "2026-12-10",
+            T0,
+            T0 + 585 * m,
+            45,
+            50,
+            45,
+            "atelier",
+        )];
+        let mut remplace = evs[0]["corps"].clone();
+        remplace["trajet_retour_min"] = json!(40);
+        evs.push(json!({"hash":"c1","auteur":"Q","type":"correction","corps":{"ref":"j1","motif":"oubli","remplace":remplace}}));
+        let js = journees_effectives(&evs, Some("Q"));
+        assert_eq!(js[0].trajet_retour_min, 40);
+        assert!(!js[0].corrige && js[0].motifs.is_empty());
     }
 }

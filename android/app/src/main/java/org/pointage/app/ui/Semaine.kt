@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -72,6 +73,7 @@ fun Semaine(etat: Etat) {
     }
     // Jour (AAAA-MM-JJ) pour lequel le choix du chantier est ouvert, null si fermé.
     var choix by rememberSaveable { mutableStateOf<String?>(null) }
+    var export by rememberSaveable { mutableStateOf(false) }
     val debut = LocalDate.parse(lundi)
     val ms = { d: LocalDate -> d.atStartOfDay(zone).toInstant().toEpochMilli() }
     val t = etat.appareil.mesTotaux(ms(debut), ms(debut.plusDays(7)))
@@ -101,15 +103,24 @@ fun Semaine(etat: Etat) {
                     }
                 }
             }
-            Text(
-                "Pointer", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp)
-                    .height(48.dp).clip(RoundedCornerShape(24.dp)).background(Orange)
-                    .clickable { choix = LocalDate.now().toString() }
-                    .padding(horizontal = 22.dp).wrapCentre(),
-            )
+            // L'export reste secondaire : un rond discret à gauche de la pilule Pointer.
+            Row(Modifier.align(Alignment.BottomEnd).padding(end = 16.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Box(Modifier.size(48.dp).clip(CircleShape).background(cf.champ)
+                    .clickable(onClickLabel = "Exporter mes heures") { export = true },
+                    contentAlignment = Alignment.Center) {
+                    Icon(Pictos.partage, "Exporter mes heures", Modifier.size(20.dp), tint = cf.texte)
+                }
+                Text(
+                    "Pointer", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.height(48.dp).clip(RoundedCornerShape(24.dp)).background(Orange)
+                        .clickable { choix = LocalDate.now().toString() }
+                        .padding(horizontal = 22.dp).wrapCentre(),
+                )
+            }
         }
     }
+    if (export) ExporterHeures(etat, debut, toutes) { export = false }
     choix?.let { jour ->
         // Le dernier chantier où j'ai pointé passe en tête.
         val dernier = toutes.maxByOrNull { it.depart }?.canal

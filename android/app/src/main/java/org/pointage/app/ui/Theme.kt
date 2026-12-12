@@ -79,6 +79,7 @@ private val fJourLong = DateTimeFormatter.ofPattern("EEEE d MMMM", fr)
 
 fun heure(ms: Long): String = fHeure.format(Instant.ofEpochMilli(ms).atZone(zone))
 fun jourCourt(ms: Long): String = fJour.format(Instant.ofEpochMilli(ms).atZone(zone))
+fun jourCourt(d: java.time.LocalDate): String = fJour.format(d)
 fun jourLong(d: java.time.LocalDate): String = fJourLong.format(d)
 fun hm(min: Long): String = "${min / 60}h${(min % 60).toString().padStart(2, '0')}"
 
