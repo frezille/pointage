@@ -249,6 +249,28 @@ impl Journal {
         Ok(lot.len())
     }
 
+    /// Lot lu sur le nœud : événements entiers et maillons (ADR 0012), dans l'ordre.
+    pub fn recevoir_lot(&mut self, lot: &[Value]) -> Result<usize, String> {
+        for (i, e) in lot.iter().enumerate() {
+            if let Some(m) = e.get("maillon") {
+                self.poser_maillon(m)
+                    .map_err(|x| format!("événement {i} refusé : {x}"))?;
+                continue;
+            }
+            let (Some(c), Some(s)) = (e["charge"].as_str(), e["sig"].as_str()) else {
+                return Err(format!("événement {i} illisible"));
+            };
+            let r = self
+                .ajouter(c, s)
+                .map_err(|x| format!("événement {i} refusé : {x}"))?;
+            let ev: Value = serde_json::from_str(c).unwrap_or_default();
+            if ev["auteur"] == self.cle_publique().as_str() {
+                self.confirmer(r["hash"].as_str().unwrap_or(""))?;
+            }
+        }
+        Ok(lot.len())
+    }
+
     /// Le nœud a accepté cet événement propre.
     pub fn confirmer(&self, hash: &str) -> Result<(), String> {
         self.db
@@ -312,6 +334,11 @@ impl Journal {
     /// d'admission : un ordre que tout autre pair peut admettre tel quel. Sert à
     /// rattacher un nœud vierge par QR (ADR 0010).
     pub fn journal_complet(&self) -> Result<Vec<(String, String)>, String> {
+        if !self.canaux_en_attente()?.is_empty() {
+            return Err(
+                "historique incomplet : des chantiers clôturés sont encore à charger".into(),
+            );
+        }
         self.lire_depuis(0)?
             .into_iter()
             .map(|e| match (e["charge"].as_str(), e["sig"].as_str()) {

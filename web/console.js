@@ -88,6 +88,8 @@ async function vierge() {
 
 /** Codes affichés d'affilée sans scan ; au-delà, on attend un clic pour ne pas interroger le nœud sans fin. */
 const CODES_MAX = 5;
+/** Des données sont arrivées pendant la lecture d'un détail : à recharger en le fermant. */
+let aRecharger = false;
 let codesAffiches = 0;
 
 /** Attend le scan : le nœud répond 202 tant que le téléphone n'a pas signé. Rien quand l'onglet est caché. */
@@ -388,7 +390,7 @@ app.addEventListener("click", async (ev) => {
   const a = b.dataset.act;
   if (a === "retour") { st.ouvert = false; rendre(); }
   if (a === "nouveau-code") { connexion = null; codesAffiches = 0; attendreScan(); }
-  if (a === "fermer") { st.sel = null; rendre(); }
+  if (a === "fermer") fermerDetail();
   if (a === "voirfil") { st = { ...st, vue: "chantiers", canal: b.dataset.c, sel: null, ouvert: true }; rendre(); }
   if (a === "deco") { await fetch("/api/console/deconnexion", { method: "POST" }).catch(() => {}); D = null; connexion = null; attendreScan(); rendre(); }
   if (a === "csv") telecharger(`heures-${b.dataset.du}-${b.dataset.au}.csv`, O.csv(journeesPeriode(b.dataset.du, b.dataset.au), nom, libelleChantier));
@@ -408,7 +410,13 @@ app.addEventListener("input", (ev) => {
   n.setSelectionRange(p, p);
 });
 app.addEventListener("change", (ev) => { if (ev.target.id === "fch") { st.ch = ev.target.value; st.sel = null; rendre(); } });
-document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && st.sel) { st.sel = null; rendre(); } });
+document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && st.sel) fermerDetail(); });
+
+function fermerDetail() {
+  st.sel = null;
+  rendre();
+  if (aRecharger) { aRecharger = false; charger(); }
+}
 
 // L'ancienne PWA de test a pu laisser un service worker : sw.js le désinstalle.
 navigator.serviceWorker?.getRegistrations().then((rs) => rs.forEach((r) => r.update()));
@@ -416,5 +424,27 @@ navigator.serviceWorker?.getRegistrations().then((rs) => rs.forEach((r) => r.upd
 // Connexion : on essaie la session existante, sinon on affiche le QR.
 charger().then(() => { if (!D) attendreScan(); });
 setInterval(() => (D ? null : attendreScan()), 2000);
-// Données rafraîchies toutes les 30 s, sauf pendant la lecture d'un détail.
-setInterval(() => { if (D && !st.sel && document.visibilityState === "visible") charger(); }, 30000);
+ecouter();
+
+/**
+ * Attente longue : le nœud répond dès qu'il admet un événement (ou au bout de 25 s), et la
+ * console recharge aussitôt. Pendant la lecture d'un détail, le rechargement attend sa fermeture.
+ */
+async function ecouter() {
+  const pause = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  let version = null;
+  for (;;) {
+    if (!D || document.visibilityState !== "visible") { await pause(2000); continue; }
+    try {
+      const { corps } = await api("attendre" + (version === null ? "" : "?depuis=" + version));
+      if (version !== null && corps.version !== version) {
+        if (st.sel) aRecharger = true;
+        else await charger();
+      }
+      version = corps.version;
+    } catch (e) {
+      if (e.message === "session") rendre();
+      await pause(5000);
+    }
+  }
+}

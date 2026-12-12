@@ -2,6 +2,14 @@
 
 ## Non publié
 
+### Ajouté (chantiers clôturés à la demande)
+- Nœud : `GET /api/evenements?differer=1` remplace les messages d'un chantier clôturé par des maillons (hash, auteur, seq, prec, type, canal), sauf le dernier événement d'un auteur ; `GET /api/evenements/canal/{canal}` rend ses messages en entier (ADR 0012).
+- Cœur : maillons posés à leur place dans la chaîne avec un rang réservé, comblés par le contenu s'il correspond, traversés par `verifier_tout` ; rattacher un nœud exige un historique complet. Tests (ordre identique à celui du nœud après comblement, maillon hors chaîne, type non différable, contenu qui ne correspond pas).
+- Appli Android : messages d'un chantier clôturé chargés à l'ouverture du fil, rattrapage d'un chantier par synchro en Wi-Fi. Permission `ACCESS_NETWORK_STATE` (déjà ajoutée par WorkManager).
+
+### Ajouté (console en direct)
+- Console : un événement admis par le nœud apparaît aussitôt. Attente longue `GET /api/console/attendre` (25 s au plus, réveillée à chaque admission) à la place du rechargement toutes les 30 s ; pendant la lecture d'un détail, le rechargement attend sa fermeture.
+
 ### Ajouté (console web du nœud)
 - Nœud : console web pour les responsables (ADR 0009), en lecture seule. Connexion par QR signé avec le téléphone (défi de 60 s, secret gardé par le navigateur, cookie HttpOnly Secure SameSite=Strict de 12 h, sessions en mémoire, rôle revérifié à chaque requête). Routes `/api/console/…` : défi, acceptation, session, données (heures calculées par le cœur), état (intégrité, place prise, sessions), photos, déconnexion, fermeture d'une session. Le défi est masqué dans les logs. Tests Rust (défi expiré, déjà utilisé, mauvais secret, session expirée, plafonds, cookie, QR).
 - Console (`web/`) : remplace la PWA de test. Chantiers et fils en lecture, heures de l'équipe par semaine ou par mois, filtre par chantier, détail d'un pointage (correction, signature, réception), export CSV, rapport d'intervention à imprimer, équipe, état du nœud et sessions. Palette `CouleursFil`. Tests JS (export CSV neutralisé, périodes, chantiers).

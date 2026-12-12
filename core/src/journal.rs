@@ -115,6 +115,7 @@ pub struct Journal {
 }
 
 mod appareil;
+mod maillons;
 pub use appareil::Reception;
 
 /// Versions de format admises pour un nouvel événement. La v1 (entreprise et
@@ -188,6 +189,15 @@ impl Journal {
              -- événements déjà déposés. Ajout seul. Jamais dans le journal d'événements.
              CREATE TABLE IF NOT EXISTS cles (epoque INTEGER PRIMARY KEY, cle BLOB NOT NULL);
              CREATE TABLE IF NOT EXISTS deposes (hash TEXT PRIMARY KEY);
+             -- Messages d'un chantier clôturé reçus sans contenu (ADR 0012), à leur rang
+             -- réservé. Ajout seul : un maillon est comblé quand son hash est au journal.
+             CREATE TABLE IF NOT EXISTS maillons (
+               hash TEXT PRIMARY KEY, rang INTEGER NOT NULL UNIQUE, auteur TEXT NOT NULL,
+               seq INTEGER NOT NULL, prec TEXT, type TEXT NOT NULL, canal TEXT NOT NULL);
+             CREATE TRIGGER IF NOT EXISTS maillons_pas_de_modif BEFORE UPDATE ON maillons
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
+             CREATE TRIGGER IF NOT EXISTS maillons_pas_de_suppr BEFORE DELETE ON maillons
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
              -- Enveloppes ouvertes mais pas encore admissibles (prédécesseur ou canal
              -- manquant). Ajout seul : « en attente » = ce qui n'est pas encore au journal.
              CREATE TABLE IF NOT EXISTS en_attente (
@@ -222,7 +232,10 @@ impl Journal {
     fn dernier(&self, auteur: &str) -> Result<Option<(i64, String)>, String> {
         self.db
             .query_row(
-                "SELECT seq, hash FROM evenements WHERE auteur=?1 ORDER BY seq DESC LIMIT 1",
+                // Un maillon vide compte dans la chaîne (ADR 0012).
+                "SELECT seq, hash FROM evenements WHERE auteur=?1
+                 UNION ALL SELECT seq, hash FROM maillons WHERE auteur=?1
+                 ORDER BY seq DESC LIMIT 1",
                 [auteur],
                 |r| Ok((r.get(0)?, r.get(1)?)),
             )
@@ -358,6 +371,9 @@ impl Journal {
             .map_err(|e| e.to_string())?
         {
             return Ok(json!({ "hash": hash, "rang": rang, "recu_le": recu }));
+        }
+        if let Some(m) = self.maillon_vide(&hash)? {
+            return self.combler(charge, sig, &m);
         }
         if charge.len() > 64 * 1024 {
             return Err("événement trop gros".into());
@@ -920,6 +936,7 @@ impl Journal {
     /// Revérifie l'intégralité du journal (signatures, hash, chaînes).
     pub fn verifier_tout(&self) -> Result<usize, String> {
         let evs = self.lire_depuis(0)?;
+        let vides = self.maillons_vides()?;
         let mut chaines: std::collections::HashMap<String, (i64, String)> = Default::default();
         for e in &evs {
             let charge = e["charge"].as_str().unwrap();
@@ -931,6 +948,15 @@ impl Journal {
             verifier_sig(&auteur, charge.as_bytes(), e["sig"].as_str().unwrap())
                 .map_err(|x| format!("rang {} : {x}", e["rang"]))?;
             let seq = ev["seq"].as_i64().unwrap_or(-1);
+            // Un maillon vide (ADR 0012) prolonge la chaîne : son hash est fixé par le prec suivant.
+            while let Some((s, h)) = chaines.get(&auteur).cloned() {
+                match vides.get(&(auteur.clone(), s + 1)) {
+                    Some((hm, pm)) if *pm == Value::String(h) => {
+                        chaines.insert(auteur.clone(), (s + 1, hm.clone()));
+                    }
+                    _ => break,
+                }
+            }
             let ok = match chaines.get(&auteur) {
                 None => seq == 0 && ev["prec"].is_null(),
                 Some((s, h)) => seq == s + 1 && ev["prec"] == *h,

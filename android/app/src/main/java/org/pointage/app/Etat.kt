@@ -40,7 +40,7 @@ data class Chantier(val id: String, val client: String, val detail: String, val 
 class Etat(app: Application) : AndroidViewModel(app) {
     val appareil: Appareil = Appareil.ouvrir(app.filesDir.path)
     private val prefs = app.getSharedPreferences("pointage", Context.MODE_PRIVATE)
-    private val synchro = Synchro(appareil, prefs, dossierFichiers(app))
+    private val synchro = Synchro(appareil, prefs, dossierFichiers(app)) { reseauLibre(app) }
 
     var noeud by mutableStateOf(prefs.getString("noeud", null))
         private set
@@ -131,13 +131,16 @@ class Etat(app: Application) : AndroidViewModel(app) {
             .mapNotNull { (k, v) -> (v as? String)?.let { k.removePrefix("vu_") to it } }.toMap()
     }
 
-    /** Le fil est affiché : tout ce qu'il contient est lu. */
-    /** Fil ouvert : un chantier clôturé charge ses photos maintenant, pas à l'inscription (ADR 0011). */
+    /** Fil ouvert : un chantier clôturé charge ses messages et ses photos maintenant, pas à l'inscription (ADR 0011, 0012). */
     fun afficherFil(canal: String) {
         synchro.canalAffiche = canal
         if (chantiers().firstOrNull { it.id == canal }?.clos == true) synchroniser()
     }
 
+    /** Messages d'un chantier clôturé pas encore chargés (ADR 0012) : le fil l'indique pendant le chargement. */
+    fun messagesEnAttente(canal: String): Boolean = runCatching { canal in appareil.canauxEnAttente() }.getOrDefault(false)
+
+    /** Le fil est affiché : tout ce qu'il contient est lu. */
     fun marquerVu(canal: String) {
         val dernier = fil(canal).lastOrNull()?.optString("hash") ?: return
         if (vus[canal] == dernier) return

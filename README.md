@@ -55,6 +55,8 @@ Passé 10 minutes, le QR ne fonctionne plus : redémarre le nœud pour rouvrir l
 
 **Diagnostic** : `docker logs pointage` montre une ligne par appel d'API (méthode, chemin, statut, durée) et la raison de chaque adhésion, envoi ou lecture refusés. Les logs sont anonymes : ni nom, ni code d'invitation, ni adresse IP, ni contenu de pointage. Un appareil n'y apparaît que par les 8 premiers caractères de sa clé.
 
+**Chantiers clôturés** : un nouvel appareil ne charge pas d'office les messages et les photos des chantiers clôturés ([ADR 0012](docs/decisions/0012-messages-des-chantiers-clotures-a-la-demande.md)). Ils arrivent à l'ouverture du fil, ou en fond sur un réseau Wi-Fi. Les pointages arrivent toujours en entier : les heures sont justes dès l'inscription.
+
 **Console** : une session dure 12 h et vit en mémoire du nœud (un redémarrage déconnecte tout le monde). L'écran « Nœud » de la console liste les sessions ouvertes et permet d'en fermer une. Un membre qui perd le rôle de responsable perd aussitôt sa session.
 
 ### Boîte aux lettres (sans nœud)
