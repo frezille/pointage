@@ -24,6 +24,7 @@ class CouleursFil(
     val trait: Color, val avatar: Color, val initiale: Color, val barreBasse: Color,
     val placeholder: Color, val contourFocus: Color, val puceActive: Color,
     val creerOff: Color, val creerOffTexte: Color,
+    val bande: Color, val feuille: Color, val voile: Color,
 ) {
     companion object {
         val Sombre = CouleursFil(
@@ -31,12 +32,14 @@ class CouleursFil(
             Color(0xFF11151C), Color(0xFF1E2430),
             Color(0xFF20252E), Color(0xFF26324A), Color(0xFFC9D4F5), Color(0xFF11151C),
             Color(0xFF6B7484), Color(0xFF3A4A6E), Color(0xFF26324A), Color(0xFF3A2A20), Color(0xFF9A7A66),
+            Color(0xFF1B2029), Color(0xFF1B2029), Color(0x80000000),
         )
         val Claire = CouleursFil(
             Color(0xFFF4F5F7), Color(0xFFDFE6F7), Color(0xFFFFFFFF), Color(0xFF141821), Color(0xFF5D6675),
             Color(0xFFFFFFFF), Color(0xFFECEEF2),
             Color(0xFFE3E6EA), Color(0xFFDFE6F7), Color(0xFF1A47C9), Color(0xFFFFFFFF),
             Color(0xFF8A93A3), Color(0xFFB5C3E8), Color(0xFFDFE6F7), Color(0xFFF2DFD2), Color(0xFFB59A88),
+            Color(0xFFFFFFFF), Color(0xFFFFFFFF), Color(0x80000000),
         )
     }
 }

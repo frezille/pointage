@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### Ajouté (écran Semaine)
+- Appli Android : onglet Semaine selon la maquette validée (thème sombre, palette exacte, `bande`, `feuille` et `voile` ajoutés à `CouleursFil`) : en-tête avec numéro de semaine ISO, total sur site, trajets dépôt/domicile/autres et pauses ; liste du lundi au dimanche avec total du jour, pointages à filet orange (corrigé signalé, toucher ouvre le fil) et « Rien · Pointer » pour rattraper un oubli. Bouton « Pointer » et feuille de choix du chantier (ouverts seulement, dernier utilisé en tête) ; `Vue.Saisie` reçoit un `jour` initial. Aucune dépendance ajoutée.
+
 ### Ajouté (écran Nouveau chantier)
 - Appli : un seul style de champ de saisie partout ; la hauteur ne change plus quand on commence à taper.
 - Appli Android : la boîte de dialogue de création devient un écran plein selon la maquette validée (thème sombre, palette exacte ajoutée à `CouleursFil`) : client obligatoire avec suggestions des clients déjà connus, équipement, motif en puces ou libre, bouton « Créer » en pilule orange. Le fil du nouveau chantier s'ouvre directement. Format de `canal.creation` inchangé.

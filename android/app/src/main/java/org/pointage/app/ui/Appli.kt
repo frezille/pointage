@@ -36,7 +36,7 @@ fun Appli(etat: Etat) {
             Vue.Equipe -> Equipe(etat)
             Vue.NouveauChantier -> NouveauChantier(etat)
             is Vue.Fil -> Fil(etat, v.canal)
-            is Vue.Saisie -> Saisie(etat, v.canal, v.corrige)
+            is Vue.Saisie -> Saisie(etat, v.canal, v.corrige, v.jour)
         }
         BackHandler(enabled = etat.vue != Vue.Chantiers) {
             etat.vue = when (val v = etat.vue) {

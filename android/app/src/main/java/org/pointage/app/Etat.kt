@@ -26,7 +26,7 @@ sealed interface Vue {
     data object Equipe : Vue
     data object NouveauChantier : Vue
     data class Fil(val canal: String) : Vue
-    data class Saisie(val canal: String, val corrige: Journee? = null) : Vue
+    data class Saisie(val canal: String, val corrige: Journee? = null, val jour: String? = null) : Vue
 }
 
 /** Un chantier, d'après les événements canal.* du journal. */

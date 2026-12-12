@@ -54,11 +54,11 @@ import java.time.LocalTime
  * remplace une journée existante par un événement `correction`.
  */
 @Composable
-fun Saisie(etat: Etat, canal: String, corrige: Journee?) {
+fun Saisie(etat: Etat, canal: String, corrige: Journee?, jourInitial: String? = null) {
     val heureDe = { ms: Long -> Instant.ofEpochMilli(ms).atZone(zone).toLocalTime().toSecondOfDay() / 60 }
     // Valeurs par défaut : la dernière journée de l'appareil, sinon 7h30–17h00 depuis le dépôt.
     val modele = corrige ?: etat.appareil.mesJournees().lastOrNull()
-    var jour by rememberSaveable { mutableStateOf(corrige?.jour ?: LocalDate.now().toString()) }
+    var jour by rememberSaveable { mutableStateOf(corrige?.jour ?: jourInitial ?: LocalDate.now().toString()) }
     var depart by rememberSaveable { mutableIntStateOf(corrige?.let { heureDe(it.depart) } ?: (7 * 60 + 30)) }
     var retour by rememberSaveable { mutableIntStateOf(corrige?.let { heureDe(it.retour) } ?: (17 * 60)) }
     var lieuDepart by rememberSaveable { mutableStateOf(modele?.lieuDepart ?: "atelier") }

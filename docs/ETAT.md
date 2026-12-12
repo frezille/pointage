@@ -33,3 +33,4 @@
 - Prochaine action : valider le lot 1 sur deux téléphones, puis rotation de clé (lot 2), puis une semaine de pointage en usage réel.
 - Chantiers non lus (branche feat/fil-bulles) : liste aux couleurs exactes de la maquette, pastilles, total sur l'onglet, « dernier vu » par chantier (SharedPreferences `vu_<canal>`, initialisé une fois à la mise à jour). Comptage dans `compterNonLus` (NonLus.kt, sans test). NON VÉRIFIÉ sur téléphone (rendu, couleurs, passage du fil au lu).
 - Écran « Nouveau chantier » plein (branche feat/fil-bulles) : APK debug compilé, check.sh vert. NON VÉRIFIÉ sur téléphone (rendu, clavier, suggestions, ouverture du fil).
+- Écran Semaine (branche feat/fil-bulles) : refait selon la maquette validée, saisie préremplie à la date choisie. APK debug compilé, check.sh vert. NON VÉRIFIÉ sur téléphone (rendu, feuille de choix, bouton Pointer, semaines à cheval sur deux mois).
