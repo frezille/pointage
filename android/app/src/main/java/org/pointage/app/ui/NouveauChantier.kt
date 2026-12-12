@@ -1,7 +1,8 @@
 package org.pointage.app.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,23 +21,17 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
@@ -85,7 +80,7 @@ fun NouveauChantier(etat: Etat) {
             verticalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             Column {
-                Champ("Client", client, "Nom du client") { client = it }
+                Champ(client, { client = it.take(200) }, libelle = "Client", indice = "Nom du client")
                 if (suggestions.isNotEmpty()) {
                     Column(Modifier.padding(top = 4.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(cf.champ)) {
                         suggestions.forEachIndexed { i, nom ->
@@ -102,7 +97,7 @@ fun NouveauChantier(etat: Etat) {
                     }
                 }
             }
-            Champ("Équipement", equipement, "Machine, ligne, armoire…") { equipement = it }
+            Champ(equipement, { equipement = it.take(200) }, libelle = "Équipement", indice = "Machine, ligne, armoire…")
             Column {
                 Libelle("Motif")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -116,7 +111,7 @@ fun NouveauChantier(etat: Etat) {
                         ) { Text(m, color = if (on) cf.texte else cf.gris, fontSize = 14.sp) }
                     }
                 }
-                Box(Modifier.padding(top = 8.dp)) { ChampPlein(motif, "Ou décris-le") { motif = it } }
+                Box(Modifier.padding(top = 8.dp)) { Champ(motif, { motif = it.take(200) }, indice = "Ou décris-le") }
             }
         }
     }
@@ -126,32 +121,4 @@ fun NouveauChantier(etat: Etat) {
 private fun Libelle(texte: String) =
     Text(texte, Modifier.padding(start = 4.dp, bottom = 6.dp), color = couleursFil().gris, fontSize = 13.sp)
 
-@Composable
-private fun Champ(libelle: String, valeur: String, indice: String, change: (String) -> Unit) {
-    Column {
-        Libelle(libelle)
-        ChampPlein(valeur, indice, change)
-    }
-}
 
-/** Champ rempli sans contour ; un contour apparaît au focus. */
-@Composable
-private fun ChampPlein(valeur: String, indice: String, change: (String) -> Unit) {
-    val cf = couleursFil()
-    var focus by remember { mutableStateOf(false) }
-    BasicTextField(
-        valeur, { change(it.take(200)) },
-        Modifier.fillMaxWidth().onFocusChanged { focus = it.isFocused }
-            .clip(RoundedCornerShape(14.dp)).background(cf.champ)
-            .then(if (focus) Modifier.border(2.dp, cf.contourFocus, RoundedCornerShape(14.dp)) else Modifier),
-        singleLine = true,
-        textStyle = TextStyle(color = cf.texte, fontSize = 16.sp),
-        cursorBrush = SolidColor(cf.texte),
-        decorationBox = { interieur ->
-            Box(Modifier.padding(horizontal = 14.dp, vertical = 13.dp)) {
-                if (valeur.isEmpty()) Text(indice, color = cf.placeholder, fontSize = 16.sp)
-                interieur()
-            }
-        },
-    )
-}

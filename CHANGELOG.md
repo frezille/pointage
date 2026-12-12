@@ -3,6 +3,7 @@
 ## Non publié
 
 ### Ajouté (écran Nouveau chantier)
+- Appli : un seul style de champ de saisie partout ; la hauteur ne change plus quand on commence à taper.
 - Appli Android : la boîte de dialogue de création devient un écran plein selon la maquette validée (thème sombre, palette exacte ajoutée à `CouleursFil`) : client obligatoire avec suggestions des clients déjà connus, équipement, motif en puces ou libre, bouton « Créer » en pilule orange. Le fil du nouveau chantier s'ouvre directement. Format de `canal.creation` inchangé.
 
 ### Ajouté (chantiers non lus)

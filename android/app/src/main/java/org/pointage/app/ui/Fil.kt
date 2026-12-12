@@ -1,10 +1,12 @@
 package org.pointage.app.ui
 
+import androidx.compose.foundation.layout.fillMaxWidth as pleine
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.ui.draw.clip
@@ -13,7 +15,6 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxWidth as pleine
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -37,16 +38,13 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -134,19 +132,7 @@ private fun BarreSaisie(etat: Etat, canal: String) {
             choisirPhoto.launch(androidx.activity.result.PickVisualMediaRequest(
                 androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
         }, enabled = !etat.occupe) { Icon(Pictos.photo, "Photo", tint = couleursFil().gris) }
-        val cf = couleursFil()
-        androidx.compose.foundation.text.BasicTextField(
-            texte, { texte = it.take(2000) },
-            Modifier.weight(1f).clip(RoundedCornerShape(22.dp)).background(cf.champ),
-            textStyle = androidx.compose.ui.text.TextStyle(color = cf.texte, fontSize = 16.sp),
-            cursorBrush = androidx.compose.ui.graphics.SolidColor(cf.texte), maxLines = 4,
-            decorationBox = { champ ->
-                Box(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    if (texte.isEmpty()) Text("Message", color = cf.gris, fontSize = 16.sp)
-                    champ()
-                }
-            },
-        )
+        Champ(texte, { texte = it.take(2000) }, Modifier.weight(1f), indice = "Message", uneLigne = false, coins = 22.dp)
         if (texte.isNotBlank()) {
             Button(
                 { etat.envoyerMessage(canal, texte.trim()) { texte = "" } },
@@ -385,7 +371,7 @@ private fun ActionsJournee(etat: Etat, j: Journee, fermer: () -> Unit) {
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Corriger ouvre la saisie. Pour annuler, donne un motif.")
-                OutlinedTextField(motif, { motif = it }, label = { Text("Motif de l'annulation") })
+                Champ(motif, { motif = it }, libelle = "Motif de l'annulation")
             }
         },
         confirmButton = {

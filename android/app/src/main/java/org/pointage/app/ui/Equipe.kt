@@ -1,5 +1,7 @@
 package org.pointage.app.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.content.Intent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
@@ -18,16 +20,13 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -95,10 +94,7 @@ private fun SectionBoite(etat: Etat) {
     var adresse by remember { mutableStateOf(etat.boite ?: "") }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text("Boîte aux lettres")
-        OutlinedTextField(
-            adresse, { adresse = it }, Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text("Adresse de la boîte") }, placeholder = { Text("https://exemple.fr") },
-        )
+        Champ(adresse, { adresse = it }, Modifier.fillMaxWidth(), libelle = "Adresse de la boîte", indice = "https://exemple.fr")
         OutlinedButton({ etat.reglerBoite(adresse) }, Modifier.fillMaxWidth(), enabled = !etat.occupe) {
             Text("Enregistrer")
         }
@@ -116,10 +112,7 @@ private fun SectionNoeud(etat: Etat) {
             Text("Inviter le nœud")
         }
         code?.let { Text("POINTAGE_INVITATION=$it") }
-        OutlinedTextField(
-            adresse, { adresse = it }, Modifier.fillMaxWidth(), singleLine = true,
-            label = { Text("Adresse du nœud") }, placeholder = { Text("https://exemple.fr") },
-        )
+        Champ(adresse, { adresse = it }, Modifier.fillMaxWidth(), libelle = "Adresse du nœud", indice = "https://exemple.fr")
         OutlinedButton({ etat.reglerNoeud(adresse) }, Modifier.fillMaxWidth(), enabled = !etat.occupe) {
             Text("Enregistrer")
         }
@@ -138,7 +131,7 @@ private fun DialogueInvitation(etat: Etat, lien: String?, recu: (String) -> Unit
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 if (lien == null) {
-                    OutlinedTextField(prenom, { prenom = it }, label = { Text("Prénom") }, singleLine = true)
+                    Champ(prenom, { prenom = it }, libelle = "Prénom")
                     for (r in listOf("technicien", "responsable")) {
                         Row(Modifier.selectable(role == r, onClick = { role = r }), verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(role == r, { role = r })

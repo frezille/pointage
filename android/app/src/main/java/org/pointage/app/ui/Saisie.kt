@@ -2,6 +2,8 @@
 
 package org.pointage.app.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import android.app.TimePickerDialog
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
@@ -21,7 +23,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
@@ -29,11 +30,9 @@ import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -122,8 +121,7 @@ fun Saisie(etat: Etat, canal: String, corrige: Journee?) {
             }
             if (lendemain) Text("Retour avant le départ : compté le lendemain.", color = MaterialTheme.colorScheme.error)
             if (surSite <= 0) Text("Trajets et pause dépassent l'amplitude.", color = MaterialTheme.colorScheme.error)
-            if (corrige != null) OutlinedTextField(motif, { motif = it }, Modifier.fillMaxWidth(),
-                label = { Text("Motif de la correction") })
+            if (corrige != null) Champ(motif, { motif = it }, Modifier.fillMaxWidth(), libelle = "Motif de la correction")
             etat.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(
                 onClick = {
