@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### Ajouté (console en direct)
+- Console : un événement admis par le nœud apparaît aussitôt. Attente longue `GET /api/console/attendre` (25 s au plus, réveillée à chaque admission) à la place du rechargement toutes les 30 s ; pendant la lecture d'un détail, le rechargement attend sa fermeture.
+
 ### Ajouté (console web du nœud)
 - Nœud : console web pour les responsables (ADR 0009), en lecture seule. Connexion par QR signé avec le téléphone (défi de 60 s, secret gardé par le navigateur, cookie HttpOnly Secure SameSite=Strict de 12 h, sessions en mémoire, rôle revérifié à chaque requête). Routes `/api/console/…` : défi, acceptation, session, données (heures calculées par le cœur), état (intégrité, place prise, sessions), photos, déconnexion, fermeture d'une session. Le défi est masqué dans les logs. Tests Rust (défi expiré, déjà utilisé, mauvais secret, session expirée, plafonds, cookie, QR).
 - Console (`web/`) : remplace la PWA de test. Chantiers et fils en lecture, heures de l'équipe par semaine ou par mois, filtre par chantier, détail d'un pointage (correction, signature, réception), export CSV, rapport d'intervention à imprimer, équipe, état du nœud et sessions. Palette `CouleursFil`. Tests JS (export CSV neutralisé, périodes, chantiers).

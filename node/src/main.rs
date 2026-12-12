@@ -354,11 +354,17 @@ async fn publier(
                     "lot refusé appareil={auteur} seq={seq} ({}/{total} acquis) : {x}",
                     acquis.len()
                 ));
+                if !acquis.is_empty() {
+                    console_api::signaler_admission();
+                }
                 return Ok(Json(json!({ "acquis": acquis, "rejet": x })));
             }
         }
     }
     log(format_args!("lot reçu : {total} événement(s)"));
+    if total > 0 {
+        console_api::signaler_admission();
+    }
     Ok(Json(json!({ "acquis": acquis })))
 }
 

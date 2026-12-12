@@ -34,6 +34,7 @@ pub fn routes() -> Router<Etat> {
         .route("/api/console/session", post(session))
         .route("/api/console/donnees", get(donnees))
         .route("/api/console/etat", get(etat))
+        .route("/api/console/attendre", get(attendre))
         .route("/api/console/fichiers/{hash}", get(fichier))
         .route("/api/console/deconnexion", post(deconnexion))
         .route("/api/console/sessions/{id}/fermer", post(fermer))
@@ -42,6 +43,41 @@ pub fn routes() -> Router<Etat> {
 }
 
 const RESERVE: &str = "réservé aux responsables";
+
+/// Compteur des admissions depuis le démarrage : la console attend qu'il change
+/// pour recharger, au lieu d'interroger le nœud à intervalle fixe.
+static ADMISSIONS: std::sync::LazyLock<tokio::sync::watch::Sender<u64>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::Sender::new(0));
+
+/// Durée maximale d'une attente : sous le délai des proxys courants (100 s chez
+/// certains tunnels), et assez longue pour peu de requêtes.
+const ATTENTE: std::time::Duration = std::time::Duration::from_secs(25);
+
+/// À appeler après chaque admission d'événements : réveille les consoles qui attendent.
+pub(crate) fn signaler_admission() {
+    ADMISSIONS.send_modify(|n| *n += 1);
+}
+
+#[derive(Deserialize)]
+struct Depuis {
+    depuis: Option<u64>,
+}
+
+/// Rend le compteur dès qu'il diffère de `depuis` (un redémarrage le remet à
+/// zéro : « différent », pas « plus grand »), sinon au bout de 25 s.
+async fn attendre(
+    State(e): State<Etat>,
+    h: HeaderMap,
+    Query(q): Query<Depuis>,
+) -> Result<Json<Value>, Erreur> {
+    session_de(&*e.lock().await, &h)?;
+    let mut rx = ADMISSIONS.subscribe();
+    let actuel = *rx.borrow_and_update();
+    if q.depuis.is_some_and(|d| d == actuel) {
+        let _ = tokio::time::timeout(ATTENTE, rx.changed()).await;
+    }
+    Ok(Json(json!({ "version": *rx.borrow() })))
+}
 
 /// Nouveau défi de connexion, avec son QR. Public : sans téléphone de
 /// responsable pour le signer, un défi ne donne accès à rien.
@@ -368,6 +404,7 @@ async fn rattacher(
     let lot: Vec<(String, String)> = r.lot.into_iter().map(|e| (e.charge, e.sig)).collect();
     match j.adopter(&lot, &r.code) {
         Ok(acquis) => {
+            signaler_admission();
             log(format_args!(
                 "nœud rattaché par QR : {} événement(s) reçus, adhésion du nœud signée",
                 acquis.len()
