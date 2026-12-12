@@ -185,6 +185,16 @@ impl Appareil {
         Ok(self.j().confirmer(&hash)?)
     }
 
+    /// Tout le journal, pour rattacher un nœud vierge par QR (ADR 0010).
+    pub fn journal_complet(&self) -> R<Vec<Envoi>> {
+        Ok(self
+            .j()
+            .journal_complet()?
+            .into_iter()
+            .map(|(charge, sig)| Envoi { charge, sig })
+            .collect())
+    }
+
     pub fn a_envoyer(&self) -> R<Vec<Envoi>> {
         Ok(self
             .j()

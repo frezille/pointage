@@ -62,6 +62,7 @@ async function charger() {
 async function nouveauDefi() {
   try {
     const r = await fetch("/api/console/defi", { method: "POST" });
+    if (r.status === 409) return vierge();
     const c = await r.json();
     if (!r.ok) throw new Error(c.erreur || "nœud injoignable");
     connexion = { defi: c.defi, secret: c.secret, qr: c.qr_svg, expire: Date.now() + c.valable_ms - 5000, entreprise: c.entreprise };
@@ -71,10 +72,24 @@ async function nouveauDefi() {
   rendre();
 }
 
+/** Nœud vierge (ADR 0010) : QR de rattachement, valable 10 min après le démarrage. */
+async function vierge() {
+  try {
+    const r = await fetch("/api/console/rattachement?origine=" + encodeURIComponent(location.origin));
+    const c = await r.json();
+    if (r.status === 409) { connexion = null; return; }
+    if (!r.ok) throw new Error(c.erreur || "nœud injoignable");
+    connexion = { vierge: true, ouvert: c.ouvert, qr: c.qr_svg, reste: c.reste_ms, expire: 0 };
+  } catch (e) {
+    connexion = { erreur: e.message };
+  }
+  rendre();
+}
+
 /** Attend le scan : le nœud répond 202 tant que le téléphone n'a pas signé. */
 async function attendreScan() {
   if (D) return;
-  if (!connexion || connexion.erreur || Date.now() > connexion.expire) await nouveauDefi();
+  if (!connexion || connexion.erreur || connexion.vierge || Date.now() > connexion.expire) await nouveauDefi();
   else if (connexion.defi) {
     try {
       const r = await fetch("/api/console/session", {
@@ -124,10 +139,23 @@ function rendre() {
   if (f) f.scrollTop = f.scrollHeight;
 }
 
+function ecranRattachement(c) {
+  if (!c.ouvert)
+    return `<div class="connex"><div class="bloc"><div><h2>Nœud vierge</h2>
+      <p>Le rattachement par QR n'est possible que dans les 10 min après le démarrage du nœud.</p>
+      <ol><li>Redémarre le nœud</li><li>Recharge cette page</li><li>Scanne le code depuis l'appli</li></ol>
+      <small>Autre voie : un code d'invitation « nœud » dans POINTAGE_INVITATION.</small></div></div></div>`;
+  return `<div class="connex"><div class="bloc"><div><h2>Rattacher ce nœud</h2>
+    <ol><li>Ouvre Pointage sur le téléphone d'un responsable</li><li>Réglages, puis <b>Scanner le code du nœud</b></li><li>Vérifie l'adresse affichée, puis confirme</li></ol>
+    <small>Le nœud recevra tout le journal de l'entreprise. Code valable encore ${Math.max(1, Math.ceil(c.reste / 60000))} min.</small></div>
+    <div class="qr">${c.qr}</div></div></div>`;
+}
+
 function ecranConnexion() {
   const c = connexion || {};
+  if (c.vierge) return ecranRattachement(c);
   return `<div class="connex"><div class="bloc"><div><h2>${esc(c.entreprise || "Pointage")}</h2>
-    <ol><li>Ouvre Pointage sur ton téléphone</li><li>Réglages, puis <b>Ouvrir sur un ordinateur</b></li><li>Scanne ce code</li></ol>
+    <ol><li>Ouvre Pointage sur ton téléphone</li><li>Réglages, puis <b>Scanner le code du nœud</b></li><li>Confirme sur le téléphone</li></ol>
     <small>Réservé aux responsables. Rien n'est enregistré dans ce navigateur, à part un cookie de session de 12 h.</small>
     ${c.erreur ? `<p class="erreur">${esc(c.erreur)}</p>` : ""}</div>
     <div class="qr">${c.qr || ""}</div></div></div>`;

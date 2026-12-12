@@ -6,7 +6,7 @@ Nœud d'entreprise, appli Android de pointage et console web du nœud, première
 
 - **Nœud d'entreprise** (`node/`, Rust) : il porte l'entité entreprise (nom, clé du nœud, membres et rôles) et le journal. Le journal est en ajout seul et contient des événements signés Ed25519, chaînés par auteur. Le nœud vérifie chaque signature et chaque chaîne, ajoute sa propre heure de réception et refuse toute modification (c'est aussi verrouillé par des triggers SQLite). La commande `verifier` revérifie tout le journal.
 - **Appli Android** (`android/`) : la clé de signature est créée sur le téléphone et n'en sort pas. On pointe hors ligne (journée : départ, retour, trajets, pause), on écrit et on dépose des photos dans le fil de chaque chantier ; tout part dès que le nœud ou la boîte aux lettres répond.
-- **Console web du nœud** (`web/`, [ADR 0009](docs/decisions/0009-console-web-du-noeud.md)) : servie par le nœud, pour les responsables, sur un ordinateur. Lecture et export seulement : heures de l'équipe par semaine ou par mois avec export CSV, fils des chantiers avec rapport d'intervention à imprimer, équipe, état du nœud. Pour l'ouvrir, aller sur l'adresse du nœud, puis dans l'appli : engrenage (Paramètres), « Ouvrir sur un ordinateur », et scanner le QR affiché. Le navigateur ne garde aucune clé, seulement un cookie de session de 12 h. Rien ne s'écrit depuis la console : tout acte reste signé sur un téléphone.
+- **Console web du nœud** (`web/`, [ADR 0009](docs/decisions/0009-console-web-du-noeud.md)) : servie par le nœud, pour les responsables, sur un ordinateur. Lecture et export seulement : heures de l'équipe par semaine ou par mois avec export CSV, fils des chantiers avec rapport d'intervention à imprimer, équipe, état du nœud. Pour l'ouvrir, aller sur l'adresse du nœud, puis dans l'appli : engrenage (Paramètres), « Scanner le code du nœud », et scanner le QR affiché. Le navigateur ne garde aucune clé, seulement un cookie de session de 12 h. Rien ne s'écrit depuis la console : tout acte reste signé sur un téléphone.
 
 Pas encore fait : récap hebdo signé et contresigné, synchro pair à pair (Iroh).
 
@@ -31,7 +31,7 @@ docker compose up -d --build
 
 Tous les réglages d'installation sont dans `.env`, qui n'est jamais versionné.
 
-- `POINTAGE_INVITATION` : le code de l'invitation « nœud » créée dans l'appli (voir « Premier démarrage »). Inutile une fois le nœud rattaché.
+- `POINTAGE_INVITATION` (facultatif) : le code d'une invitation « nœud » créée dans l'appli, si tu ne rattaches pas le nœud par QR (voir « Premier démarrage »). Inutile une fois le nœud rattaché.
 - `POINTAGE_ADRESSE` et `POINTAGE_PORT` : où le nœud est publié sur l'hôte (`127.0.0.1:8080` par défaut). Change le port s'il est déjà pris.
 - `COMPOSE_FILE` et `POINTAGE_RESEAU` (optionnels) : rattachent le nœud au réseau Docker d'un tunnel ou d'un proxy en conteneur, qui le joint alors sur `http://pointage:8080`.
 
@@ -40,8 +40,10 @@ Tous les réglages d'installation sont dans `.env`, qui n'est jamais versionné.
 **Premier démarrage.** Le nœud est un pair muet : il archive et relaie, mais ne crée pas l'entreprise (voir [l'ADR 0002](docs/decisions/0002-noeud-pair-muet.md)).
 
 1. Dans l'appli Android, choisis « Créer l'entreprise » : nom de l'entreprise et prénom. Ton téléphone en devient le premier responsable.
-2. Dans l'appli, ouvre l'engrenage (Paramètres), règle l'adresse du nœud, puis choisis « Inviter le nœud ». L'appli affiche un code.
-3. Mets ce code dans `.env` (`POINTAGE_INVITATION=…`), puis `docker compose up -d`. À la synchro suivante, le nœud reçoit l'entreprise et la rejoint. `docker logs pointage` le confirme (« nœud rattaché »).
+2. Démarre le nœud (`docker compose up -d`) et ouvre sa page en HTTPS dans les 10 minutes : tant qu'il est vierge, elle affiche « Rattacher ce nœud » avec un QR ([ADR 0010](docs/decisions/0010-rattachement-du-noeud-par-qr.md)).
+3. Dans l'appli : engrenage (Paramètres), « Scanner le code du nœud ». Vérifie l'adresse affichée, puis « Rattacher ». Le téléphone crée l'invitation du nœud, lui remet tout le journal de l'entreprise et règle son adresse. La page passe d'elle-même à l'écran de connexion de la console.
+
+Passé 10 minutes, le QR ne fonctionne plus : redémarre le nœud pour rouvrir la fenêtre. Autre voie, sans fenêtre : dans l'appli, « Inviter le nœud » affiche un code ; mets-le dans `.env` (`POINTAGE_INVITATION=…`) puis `docker compose up -d`. `docker logs pointage` confirme le rattachement (« nœud rattaché »).
 
 **Inviter.** Dans l'onglet « Équipe », le responsable touche « Inviter » : une feuille affiche aussitôt le QR, le code et « Partager le lien ». L'invité arrive technicien ; le responsable change son rôle en touchant son nom dans l'équipe. Les invitations en cours restent listées, et toucher l'une d'elles créée sur ce téléphone réaffiche son QR. L'autre appareil scanne le QR (avec l'appareil photo, ou avec « Scanner un QR » dans « Rejoindre »), ou bien saisit le code. Chaque code est à usage unique et valable 72 h. Le format du lien est décrit dans [l'ADR 0001](docs/decisions/0001-format-invitation.md).
 

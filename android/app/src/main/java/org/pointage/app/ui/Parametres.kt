@@ -46,6 +46,7 @@ import com.journeyapps.barcodescanner.ScanOptions
 import org.pointage.app.Arriere
 import org.pointage.app.DefiConsole
 import org.pointage.app.lireDefiConsole
+import org.pointage.app.lireRattachement
 import org.pointage.app.Etat
 import org.pointage.app.Vue
 
@@ -64,11 +65,13 @@ fun Parametres(etat: Etat, retour: Vue) {
     }
     val responsable = etat.role == "responsable"
     var defi by remember { mutableStateOf<DefiConsole?>(null) }
-    var consoleOuverte by remember { mutableStateOf(false) }
+    var rattachement by remember { mutableStateOf<String?>(null) }
+    var resultat by remember { mutableStateOf<String?>(null) }
     val scan = rememberLauncherForActivityResult(ScanContract()) { r ->
         r.contents?.let { t ->
             defi = lireDefiConsole(t)
-            if (defi == null) etat.message = "Ce code n'est pas celui de la console Pointage."
+            rattachement = lireRattachement(t)
+            if (defi == null && rattachement == null) etat.message = "Ce code n'est pas celui d'un nœud Pointage."
         }
     }
     Scaffold(
@@ -100,14 +103,14 @@ fun Parametres(etat: Etat, retour: Vue) {
                 etat.boite?.let { Rangee("Boîte aux lettres", it) }
                 etat.noeud?.let { Rangee("Nœud d'entreprise", it) }
             }
-            if (responsable && etat.noeud != null) {
-                SectionTitre("Console")
-                BoutonDiscret("Ouvrir sur un ordinateur", Modifier.padding(horizontal = 16.dp), !etat.occupe) {
-                    consoleOuverte = false
+            if (responsable) {
+                SectionTitre("Nœud sur un ordinateur")
+                BoutonDiscret("Scanner le code du nœud", Modifier.padding(horizontal = 16.dp), !etat.occupe) {
+                    resultat = null
                     scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false)
-                        .setOrientationLocked(false).setPrompt("Scanne le code affiché par la console du nœud"))
+                        .setOrientationLocked(false).setPrompt("Scanne le code affiché par la page du nœud"))
                 }
-                if (consoleOuverte) Text("Console ouverte sur l'ordinateur.", Modifier.padding(16.dp, 8.dp), color = cf.gris, fontSize = 14.sp)
+                resultat?.let { Text(it, Modifier.padding(16.dp, 8.dp), color = cf.gris, fontSize = 14.sp) }
             }
             etat.message?.let { Text(it, Modifier.padding(16.dp, 8.dp), color = MaterialTheme.colorScheme.error, fontSize = 14.sp) }
 
@@ -126,7 +129,8 @@ fun Parametres(etat: Etat, retour: Vue) {
             Rangee("Entreprise", etat.entreprise.orEmpty())
         }
     }
-    defi?.let { d -> ConfirmerConsole(etat, d, { defi = null }) { consoleOuverte = true } }
+    defi?.let { d -> ConfirmerConsole(etat, d, { defi = null }) { resultat = "Console ouverte sur l'ordinateur." } }
+    rattachement?.let { o -> ConfirmerRattachement(etat, o, { rattachement = null }) { resultat = "Nœud rattaché." } }
 }
 
 /** Confirmation avant d'ouvrir la console : elle montre les données de toute l'équipe. */
@@ -137,6 +141,18 @@ private fun ConfirmerConsole(etat: Etat, defi: DefiConsole, fermer: () -> Unit, 
         title = { Text("Ouvrir la console ?") },
         text = { Text("L'ordinateur verra les heures et les fils de toute l'équipe pendant 12 h. Ne scanne que l'écran que tu as devant toi.") },
         confirmButton = { TextButton({ fermer(); etat.ouvrirConsole(defi, ouverte) }) { Text("Ouvrir") } },
+        dismissButton = { TextButton(fermer) { Text("Annuler") } },
+    )
+}
+
+/** Confirmation avant de rattacher un nœud : il recevra tout le journal de l'entreprise. */
+@Composable
+private fun ConfirmerRattachement(etat: Etat, origine: String, fermer: () -> Unit, fait: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = fermer,
+        title = { Text("Rattacher ce nœud ?") },
+        text = { Text("$origine\n\nCe nœud recevra tout le journal de l'entreprise. Vérifie que c'est bien l'adresse de ton nœud.") },
+        confirmButton = { TextButton({ fermer(); etat.rattacherNoeud(origine, fait) }) { Text("Rattacher") } },
         dismissButton = { TextButton(fermer) { Text("Annuler") } },
     )
 }

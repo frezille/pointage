@@ -16,6 +16,8 @@ pub const DUREE_SESSION_MS: i64 = 12 * 3_600_000;
 /// Plafonds contre l'épuisement de la mémoire.
 const DEFIS_MAX: usize = 100;
 const SESSIONS_MAX: usize = 50;
+/// Fenêtre de rattachement par QR d'un nœud vierge, après son démarrage (ADR 0010).
+pub const FENETRE_RATTACHEMENT_MS: i64 = 10 * 60_000;
 /// Nom du cookie de session.
 pub const COOKIE: &str = "pointage_console";
 
@@ -188,6 +190,34 @@ pub fn texte_qr(cle_noeud: &str, defi: &str) -> String {
     format!("pointage-console:1:{debut}:{defi}")
 }
 
+/// Le rattachement par QR n'est possible que peu après le démarrage du nœud vierge :
+/// sans secret transmis à part, le premier qui atteint la page pourrait le prendre.
+pub fn fenetre_ouverte(demarrage: i64, maintenant: i64) -> bool {
+    maintenant >= demarrage && maintenant - demarrage < FENETRE_RATTACHEMENT_MS
+}
+
+/// Adresse du nœud telle que la page la voit (location.origin), mise dans le QR de
+/// rattachement. HTTPS, ou HTTP sur la machine elle-même pour le développement.
+pub fn origine_valide(o: &str) -> bool {
+    let hote = o
+        .strip_prefix("https://")
+        .or_else(|| {
+            o.strip_prefix("http://")
+                .filter(|h| h.starts_with("localhost") || h.starts_with("127.0.0.1"))
+        })
+        .unwrap_or("");
+    !hote.is_empty()
+        && o.len() <= 200
+        && hote
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c))
+}
+
+/// Texte du QR de rattachement d'un nœud vierge.
+pub fn texte_qr_rattachement(origine: &str) -> String {
+    format!("pointage-noeud:1:{origine}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -266,6 +296,31 @@ mod tests {
         assert!(
             s.nouveau_defi(T + DUREE_DEFI_MS).is_ok(),
             "purgés à l'expiration"
+        );
+    }
+
+    #[test]
+    fn fenetre_de_rattachement_de_dix_minutes() {
+        assert!(fenetre_ouverte(T, T));
+        assert!(fenetre_ouverte(T, T + FENETRE_RATTACHEMENT_MS - 1));
+        assert!(!fenetre_ouverte(T, T + FENETRE_RATTACHEMENT_MS));
+        assert!(!fenetre_ouverte(T, T - 1), "horloge reculée");
+    }
+
+    #[test]
+    fn origines_acceptees() {
+        assert!(origine_valide("https://exemple.fr"));
+        assert!(origine_valide("https://exemple.fr:8443"));
+        assert!(origine_valide("http://localhost:8080"));
+        assert!(origine_valide("http://127.0.0.1:8080"));
+        assert!(!origine_valide("http://exemple.fr"));
+        assert!(!origine_valide("https://"));
+        assert!(!origine_valide("https://exemple.fr/chemin"));
+        assert!(!origine_valide("https://a@exemple.fr"));
+        assert!(!origine_valide("javascript:alert(1)"));
+        assert_eq!(
+            texte_qr_rattachement("https://exemple.fr"),
+            "pointage-noeud:1:https://exemple.fr"
         );
     }
 

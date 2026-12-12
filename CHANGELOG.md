@@ -5,7 +5,11 @@
 ### Ajouté (console web du nœud)
 - Nœud : console web pour les responsables (ADR 0009), en lecture seule. Connexion par QR signé avec le téléphone (défi de 60 s, secret gardé par le navigateur, cookie HttpOnly Secure SameSite=Strict de 12 h, sessions en mémoire, rôle revérifié à chaque requête). Routes `/api/console/…` : défi, acceptation, session, données (heures calculées par le cœur), état (intégrité, place prise, sessions), photos, déconnexion, fermeture d'une session. Le défi est masqué dans les logs. Tests Rust (défi expiré, déjà utilisé, mauvais secret, session expirée, plafonds, cookie, QR).
 - Console (`web/`) : remplace la PWA de test. Chantiers et fils en lecture, heures de l'équipe par semaine ou par mois, filtre par chantier, détail d'un pointage (correction, signature, réception), export CSV, rapport d'intervention à imprimer, équipe, état du nœud et sessions. Palette `CouleursFil`. Tests JS (export CSV neutralisé, périodes, chantiers).
-- Appli Android : Paramètres, « Ouvrir sur un ordinateur » (responsable, nœud réglé) : scan du QR, refus d'un QR d'un autre nœud, confirmation, signature envoyée au nœud. Aucune dépendance.
+- Appli Android : Paramètres, « Scanner le code du nœud » (responsable, nœud réglé) : scan du QR, refus d'un QR d'un autre nœud, confirmation, signature envoyée au nœud. Aucune dépendance.
+
+### Ajouté (rattachement du nœud par QR)
+- Nœud : un nœud vierge affiche « Rattacher ce nœud » avec un QR pendant les 10 minutes qui suivent son démarrage (ADR 0010). Routes `GET /api/console/rattachement` et `POST /api/rattacher` (même adoption que `POINTAGE_INVITATION`, qui reste possible). Tests Rust (fenêtre, origines acceptées, adoption du journal complet avec rôles et refus).
+- Appli Android : Paramètres, « Scanner le code du nœud » lit les deux QR (console et rattachement). Pour un nœud vierge : adresse affichée, confirmation, invitation « nœud » créée, journal complet envoyé, adresse du nœud réglée.
 
 ### Retiré
 - PWA de test (pointage depuis un navigateur), son calcul des heures en JavaScript et ses tests. Un `sw.js` minimal désinstalle l'ancien service worker.

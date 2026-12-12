@@ -352,16 +352,45 @@ class Etat(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.Main) { fini() }
     }
 
+    /**
+     * Rattache un nœud vierge par QR (ADR 0010) : crée une invitation « noeud », remet
+     * au nœud tout le journal avec le code, puis règle son adresse dans l'appli.
+     */
+    fun rattacherNoeud(origine: String, fini: () -> Unit) = lancer {
+        val code = nouveauCode()
+        val corps = JSONObject().put("code_hash", empreinteCode(code)).put("role", "noeud")
+            .put("expire", System.currentTimeMillis() + 3_600_000L)
+        withContext(Dispatchers.IO) {
+            appareil.emettre("invitation", corps.toString())
+            val lot = org.json.JSONArray()
+            appareil.journalComplet().forEach { lot.put(JSONObject().put("charge", it.charge).put("sig", it.sig)) }
+            val envoi = JSONObject().put("code", code).put("lot", lot).toString()
+            val reponse = try {
+                Reseau(origine).post("/api/rattacher", envoi)
+            } catch (e: java.io.IOException) {
+                throw java.io.IOException(erreurNoeud(e.message), e)
+            }
+            val acquis = JSONObject(reponse).optJSONArray("acquis") ?: org.json.JSONArray()
+            for (i in 0 until acquis.length()) acquis.optJSONObject(i)?.optString("hash")?.let { appareil.confirmer(it) }
+        }
+        withContext(Dispatchers.Main) { reglerNoeud(origine); fini() }
+    }
+
     /** Invitation « noeud » : seul le code est utile, il va dans POINTAGE_INVITATION du nœud. */
     fun inviterNoeud(code: (String) -> Unit) = inviterAvec("noeud") { c, _, _ -> code(c) }
 
-    private fun inviterAvec(role: String, fin: (String, String, String) -> Unit) {
-        val id = appareil.idEntreprise() ?: return
+    /** Code d'invitation : 12 caractères sans ambiguïté de lecture, par groupes de 4. */
+    private fun nouveauCode(): String {
         val alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
         val hasard = java.security.SecureRandom()
-        val code = (0 until 12).joinToString("") { i ->
+        return (0 until 12).joinToString("") { i ->
             (if (i > 0 && i % 4 == 0) "-" else "") + alphabet[hasard.nextInt(alphabet.length)]
         }
+    }
+
+    private fun inviterAvec(role: String, fin: (String, String, String) -> Unit) {
+        val id = appareil.idEntreprise() ?: return
+        val code = nouveauCode()
         val empreinte = empreinteCode(code)
         val corps = JSONObject().put("code_hash", empreinte).put("role", role)
             .put("expire", System.currentTimeMillis() + 72 * 3_600_000L)

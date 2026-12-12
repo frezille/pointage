@@ -144,6 +144,14 @@ fun lireDefiConsole(texte: String): DefiConsole? {
     return DefiConsole(p[2], p[3])
 }
 
+/** QR d'un nœud vierge (ADR 0010) : pointage-noeud:1:<adresse du nœud>. */
+fun lireRattachement(texte: String): String? {
+    val adresse = texte.trim().removePrefix("pointage-noeud:1:").takeIf { it != texte.trim() } ?: return null
+    val ok = Regex("^https://[A-Za-z0-9.\\-:\\[\\]]+$").matches(adresse) ||
+        Regex("^http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?$").matches(adresse)
+    return adresse.takeIf { ok }
+}
+
 /** Message lisible d'une erreur du nœud : le champ « erreur » de sa réponse JSON. */
 fun erreurNoeud(message: String?): String {
     val json = message?.substringAfter('{', "")?.let { "{$it" } ?: return "Nœud injoignable"

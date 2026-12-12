@@ -38,6 +38,9 @@ static DOSSIER_FICHIERS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new
 
 static INVITATION_NOEUD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
+/// Heure de démarrage de `serve` : ouvre la fenêtre de rattachement par QR (ADR 0010).
+static DEMARRAGE: std::sync::OnceLock<i64> = std::sync::OnceLock::new();
+
 /// Hache noms et contenus de tous les fichiers du dossier, dans un ordre stable.
 fn empreinte_dossier(dossier: &std::path::Path) -> String {
     let mut fichiers = vec![];
@@ -127,6 +130,7 @@ async fn main() {
             let fichiers = donnees.join("fichiers");
             std::fs::create_dir_all(&fichiers).expect("création du dossier des fichiers");
             let _ = DOSSIER_FICHIERS.set(fichiers);
+            let _ = DEMARRAGE.set(now_ms());
             annoncer_rattachement(&j);
             let etat: Etat = Arc::new(Mutex::new(j));
             let app = Router::new()
@@ -265,8 +269,8 @@ fn annoncer_rattachement(j: &Journal) {
     match (j.entreprise().ok().flatten(), code.is_empty()) {
         (Some(_), _) => log(format_args!("nœud rattaché à son entreprise")),
         (None, true) => log(format_args!(
-            "nœud vierge : crée l'entreprise dans l'appli, invite un « nœud », \
-             puis mets le code dans POINTAGE_INVITATION et redémarre"
+            "nœud vierge : ouvre sa page et scanne le QR depuis l'appli dans les 10 min \
+             (ou mets un code d'invitation « nœud » dans POINTAGE_INVITATION)"
         )),
         (None, false) => log(format_args!(
             "nœud vierge : invitation configurée, en attente de la genèse de l'entreprise"
@@ -322,10 +326,10 @@ async fn qr(
 }
 
 #[derive(Deserialize)]
-struct Envoi {
+pub(crate) struct Envoi {
     /// Texte JSON exact qui a été signé (pas de canonicalisation à gérer).
-    charge: String,
-    sig: String,
+    pub(crate) charge: String,
+    pub(crate) sig: String,
 }
 
 /// Publie un lot d'événements, dans l'ordre. Idempotent : un événement déjà

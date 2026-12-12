@@ -2,6 +2,7 @@
 //! n'écrit dans le journal. Toutes, sauf la connexion, exigent une session
 //! ouverte par un responsable, et revérifient son rôle à chaque appel.
 
+use axum::extract::Query;
 use axum::{
     Json, Router,
     extract::{Path, State},
@@ -18,7 +19,7 @@ use serde_json::{Value, json};
 use std::sync::{LazyLock, Mutex};
 
 use crate::console::{self, Sessions};
-use crate::{DOSSIER_FICHIERS, Erreur, Etat, VERSION_APPLI, court, err, log};
+use crate::{DEMARRAGE, DOSSIER_FICHIERS, Erreur, Etat, VERSION_APPLI, court, err, log};
 
 static SESSIONS: LazyLock<Mutex<Sessions>> = LazyLock::new(Mutex::default);
 
@@ -36,6 +37,8 @@ pub fn routes() -> Router<Etat> {
         .route("/api/console/fichiers/{hash}", get(fichier))
         .route("/api/console/deconnexion", post(deconnexion))
         .route("/api/console/sessions/{id}/fermer", post(fermer))
+        .route("/api/console/rattachement", get(rattachement))
+        .route("/api/rattacher", post(rattacher))
 }
 
 const RESERVE: &str = "réservé aux responsables";
@@ -302,4 +305,78 @@ async fn fermer(
         return Err(err(StatusCode::NOT_FOUND, "session inconnue"));
     }
     Ok(Json(json!({ "ok": true })))
+}
+
+fn fenetre() -> bool {
+    console::fenetre_ouverte(*DEMARRAGE.get().unwrap_or(&0), now_ms())
+}
+
+#[derive(Deserialize)]
+struct Origine {
+    origine: String,
+}
+
+/// Nœud vierge (ADR 0010) : QR « Rattacher ce nœud » tant que la fenêtre est ouverte.
+async fn rattachement(
+    State(e): State<Etat>,
+    Query(o): Query<Origine>,
+) -> Result<Json<Value>, Erreur> {
+    let j = e.lock().await;
+    if j.entreprise().ok().flatten().is_some() {
+        return Err(err(StatusCode::CONFLICT, "nœud déjà rattaché"));
+    }
+    if !fenetre() {
+        return Ok(Json(json!({ "ouvert": false })));
+    }
+    if !console::origine_valide(&o.origine) {
+        return Err(err(StatusCode::BAD_REQUEST, "adresse du nœud invalide"));
+    }
+    let svg = qrcode::QrCode::new(console::texte_qr_rattachement(&o.origine).as_bytes())
+        .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "QR impossible"))?
+        .render::<qrcode::render::svg::Color>()
+        .min_dimensions(240, 240)
+        .build();
+    let reste = console::FENETRE_RATTACHEMENT_MS - (now_ms() - DEMARRAGE.get().unwrap_or(&0));
+    Ok(Json(
+        json!({ "ouvert": true, "qr_svg": svg, "reste_ms": reste }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct Rattachement {
+    code: String,
+    lot: Vec<crate::Envoi>,
+}
+
+/// Le téléphone d'un responsable remet au nœud vierge le journal de l'entreprise et
+/// le code d'une invitation « noeud » : même adoption que POINTAGE_INVITATION.
+async fn rattacher(
+    State(e): State<Etat>,
+    Json(r): Json<Rattachement>,
+) -> Result<Json<Value>, Erreur> {
+    let mut j = e.lock().await;
+    if j.entreprise().ok().flatten().is_some() {
+        return Err(err(StatusCode::CONFLICT, "nœud déjà rattaché"));
+    }
+    if !fenetre() {
+        log(format_args!("rattachement par QR refusé : fenêtre fermée"));
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "rattachement fermé : redémarre le nœud, puis scanne dans les 10 min",
+        ));
+    }
+    let lot: Vec<(String, String)> = r.lot.into_iter().map(|e| (e.charge, e.sig)).collect();
+    match j.adopter(&lot, &r.code) {
+        Ok(acquis) => {
+            log(format_args!(
+                "nœud rattaché par QR : {} événement(s) reçus, adhésion du nœud signée",
+                acquis.len()
+            ));
+            Ok(Json(json!({ "acquis": acquis })))
+        }
+        Err(x) => {
+            log(format_args!("rattachement par QR refusé : {x}"));
+            Err(err(StatusCode::BAD_REQUEST, x))
+        }
+    }
 }
