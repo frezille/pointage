@@ -20,24 +20,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.sp
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -50,7 +43,7 @@ import org.pointage.app.Etat
 import org.pointage.app.Vue
 
 @Composable
-fun BarreHaute(titre: String, sousTitre: String?, retour: (() -> Unit)?, etat: Etat, plus: @Composable () -> Unit = {}) {
+fun BarreHaute(titre: String, sousTitre: String?, retour: (() -> Unit)?, etat: Etat, synchro: Boolean = true, plus: @Composable () -> Unit = {}) {
     TopAppBar(
         title = {
             Column {
@@ -61,7 +54,7 @@ fun BarreHaute(titre: String, sousTitre: String?, retour: (() -> Unit)?, etat: E
         navigationIcon = { retour?.let { IconButton(it) { Icon(Pictos.retour, "Retour") } } },
         actions = {
             plus()
-            IconButton({ etat.synchroniser() }, enabled = !etat.occupe) { Icon(Pictos.synchro, "Synchroniser") }
+            if (synchro) IconButton({ etat.synchroniser() }, enabled = !etat.occupe) { Icon(Pictos.synchro, "Synchroniser") }
         },
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = Cobalt, titleContentColor = Color.White,
@@ -72,7 +65,6 @@ fun BarreHaute(titre: String, sousTitre: String?, retour: (() -> Unit)?, etat: E
 
 @Composable
 fun Chantiers(etat: Etat) {
-    var nouveau by remember { mutableStateOf(false) }
     val liste = etat.chantiers()
     Scaffold(
         topBar = { BarreHaute("Chantiers", etat.entreprise, null, etat) },
@@ -80,7 +72,7 @@ fun Chantiers(etat: Etat) {
         containerColor = couleursFil().fond,
         floatingActionButton = {
             if (etat.role == "responsable") {
-                FloatingActionButton({ nouveau = true }, containerColor = Orange, contentColor = Color.White,
+                FloatingActionButton({ etat.vue = Vue.NouveauChantier }, containerColor = Orange, contentColor = Color.White,
                     shape = RoundedCornerShape(16.dp), modifier = Modifier.size(52.dp)) {
                     Icon(Pictos.plus, "Nouveau chantier")
                 }
@@ -98,7 +90,6 @@ fun Chantiers(etat: Etat) {
             items(liste, key = { it.id }) { LigneChantier(etat, it) }
         }
     }
-    if (nouveau) NouveauChantier(etat) { nouveau = false }
 }
 
 @Composable
@@ -170,30 +161,4 @@ fun apercu(etat: Etat, e: JSONObject, vous: Boolean = false): String {
         "pointage" -> "$qui : pointage"
         else -> "$qui : ${c.optString("apercu").ifBlank { "contenu à mettre à jour" }}"
     }
-}
-
-@Composable
-private fun NouveauChantier(etat: Etat, fermer: () -> Unit) {
-    var client by remember { mutableStateOf("") }
-    var equipement by remember { mutableStateOf("") }
-    var motif by remember { mutableStateOf("dépannage") }
-    AlertDialog(
-        onDismissRequest = fermer,
-        title = { Text("Nouveau chantier") },
-        text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedTextField(client, { client = it }, label = { Text("Client") })
-                OutlinedTextField(equipement, { equipement = it }, label = { Text("Équipement") })
-                OutlinedTextField(motif, { motif = it }, label = { Text("Motif") })
-            }
-        },
-        confirmButton = {
-            TextButton({
-                val corps = JSONObject().put("client", client.trim()).put("equipement", equipement.trim())
-                    .put("motif", motif.trim())
-                etat.emettre("canal.creation", corps) { fermer() }
-            }, enabled = client.isNotBlank() && !etat.occupe) { Text("Créer") }
-        },
-        dismissButton = { TextButton(fermer) { Text("Annuler") } },
-    )
 }

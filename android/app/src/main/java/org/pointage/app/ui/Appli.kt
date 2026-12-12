@@ -34,6 +34,7 @@ fun Appli(etat: Etat) {
             Vue.Chantiers -> Chantiers(etat)
             Vue.Semaine -> Semaine(etat)
             Vue.Equipe -> Equipe(etat)
+            Vue.NouveauChantier -> NouveauChantier(etat)
             is Vue.Fil -> Fil(etat, v.canal)
             is Vue.Saisie -> Saisie(etat, v.canal, v.corrige)
         }

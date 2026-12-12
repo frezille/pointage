@@ -32,3 +32,4 @@
 - Fil en bulles (branche feat/fil-bulles) : heure au toucher, séparateurs de jour, nom hors bulle au changement d'auteur, statut horloge/coche. Testé : Rust (`envoyes`, avant et après confirmation, après dépôt), check.sh vert, APK debug compilé. NON VÉRIFIÉ sur téléphone (rendu, appui long sur la carte, coche après synchro).
 - Prochaine action : valider le lot 1 sur deux téléphones, puis rotation de clé (lot 2), puis une semaine de pointage en usage réel.
 - Chantiers non lus (branche feat/fil-bulles) : liste aux couleurs exactes de la maquette, pastilles, total sur l'onglet, « dernier vu » par chantier (SharedPreferences `vu_<canal>`, initialisé une fois à la mise à jour). Comptage dans `compterNonLus` (NonLus.kt, sans test). NON VÉRIFIÉ sur téléphone (rendu, couleurs, passage du fil au lu).
+- Écran « Nouveau chantier » plein (branche feat/fil-bulles) : APK debug compilé, check.sh vert. NON VÉRIFIÉ sur téléphone (rendu, clavier, suggestions, ouverture du fil).

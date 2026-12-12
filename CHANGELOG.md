@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### Ajouté (écran Nouveau chantier)
+- Appli Android : la boîte de dialogue de création devient un écran plein selon la maquette validée (thème sombre, palette exacte ajoutée à `CouleursFil`) : client obligatoire avec suggestions des clients déjà connus, équipement, motif en puces ou libre, bouton « Créer » en pilule orange. Le fil du nouveau chantier s'ouvre directement. Format de `canal.creation` inchangé.
+
 ### Ajouté (chantiers non lus)
 - Appli Android : liste des chantiers selon la maquette validée (palette exacte, sombre et claire dans `CouleursFil`, barre basse en simple ligne sans indicateur Material), ligne avec avatar, auteur et aperçu du dernier événement, heure (H:mm, « hier », jour abrégé), chantier clos estompé. Non lus : messages, photos et pointages d'autres auteurs après le dernier vu (hash par chantier dans les réglages du téléphone, mis à jour fil ouvert), nom en gras, heure et pastille orange, total sur l'onglet Chantiers. À la mise à jour, l'historique existant est marqué lu une seule fois.
 

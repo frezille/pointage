@@ -24,6 +24,7 @@ sealed interface Vue {
     data object Chantiers : Vue
     data object Semaine : Vue
     data object Equipe : Vue
+    data object NouveauChantier : Vue
     data class Fil(val canal: String) : Vue
     data class Saisie(val canal: String, val corrige: Journee? = null) : Vue
 }
@@ -246,6 +247,18 @@ class Etat(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.Main) { ensuite() }
         withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
     }
+
+    /** Émet canal.creation puis ouvre le fil du nouveau canal (son identifiant est le hash de l'événement). */
+    fun creerChantier(client: String, equipement: String, motif: String) = lancer {
+        val corps = JSONObject().put("client", client.trim()).put("equipement", equipement.trim()).put("motif", motif.trim())
+        val canal = withContext(Dispatchers.IO) { appareil.emettre("canal.creation", corps.toString()) }
+        withContext(Dispatchers.Main) { vue = Vue.Fil(canal) }
+        withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
+    }
+
+    /** Clients déjà connus, d'après les canal.creation, sans doublon. */
+    fun clientsConnus(): List<String> = evenements.filter { it.optString("type") == "canal.creation" }
+        .mapNotNull { it.optJSONObject("corps")?.optString("client")?.takeIf { c -> c.isNotBlank() } }.distinct()
 
     fun cloturer(canal: String, clos: Boolean) =
         emettre(if (clos) "canal.cloture" else "canal.reouverture", JSONObject().put("canal", canal))
