@@ -21,6 +21,8 @@ use tokio::sync::Mutex;
 use tower_http::services::ServeDir;
 
 mod boite;
+mod console;
+mod console_api;
 mod reveil;
 
 type Etat = Arc<Mutex<Journal>>;
@@ -137,6 +139,7 @@ async fn main() {
                         .put(deposer_fichier)
                         .layer(DefaultBodyLimit::max(PHOTO_TAILLE_MAX as usize)),
                 )
+                .merge(console_api::routes())
                 .fallback_service(ServeDir::new(web))
                 .layer(middleware::from_fn(revalider_coquille))
                 .layer(middleware::from_fn(journaliser))
@@ -207,7 +210,7 @@ fn log(ligne: std::fmt::Arguments) {
 /// la chaîne de requête et les en-têtes ne sont jamais journalisés.
 async fn journaliser(req: Request, next: Next) -> Response {
     let methode = req.method().clone();
-    let chemin = req.uri().path().to_string();
+    let chemin = chemin_journalise(req.uri().path());
     let debut = Instant::now();
     let rep = next.run(req).await;
     let statut = rep.status();
@@ -219,6 +222,17 @@ async fn journaliser(req: Request, next: Next) -> Response {
         ));
     }
     rep
+}
+
+/// Chemin tel qu'il sera journalisé : le défi de connexion à la console est masqué.
+fn chemin_journalise(chemin: &str) -> String {
+    match chemin.strip_prefix("/api/console/defi/") {
+        Some(reste) => {
+            let suite = reste.split_once('/').map_or("", |(_, s)| s);
+            format!("/api/console/defi/…/{suite}")
+        }
+        None => chemin.to_string(),
+    }
 }
 
 /// Fichiers de l'appli : « no-cache » oblige le navigateur et tout proxy
@@ -498,6 +512,14 @@ mod tests {
         std::fs::write(d.join("sous/b.css"), "y").unwrap();
         assert_ne!(avant, empreinte_dossier(&d));
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn le_defi_de_console_n_est_pas_journalise() {
+        let d = "ab".repeat(32);
+        let c = chemin_journalise(&format!("/api/console/defi/{d}/accepter"));
+        assert_eq!(c, "/api/console/defi/…/accepter");
+        assert_eq!(chemin_journalise("/api/info"), "/api/info");
     }
 
     #[test]

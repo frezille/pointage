@@ -1,20 +1,14 @@
 # Pointage — étape 0
 
-Nœud d'entreprise + application de pointage (PWA Android), première brique de l'appli terrain maintenance décrite dans le cahier des charges.
+Nœud d'entreprise, appli Android de pointage et console web du nœud, première brique de l'appli terrain maintenance décrite dans le cahier des charges.
 
 ## Ce que fait l'étape 0
 
 - **Nœud d'entreprise** (`node/`, Rust) : il porte l'entité entreprise (nom, clé du nœud, membres et rôles) et le journal. Le journal est en ajout seul et contient des événements signés Ed25519, chaînés par auteur. Le nœud vérifie chaque signature et chaque chaîne, ajoute sa propre heure de réception et refuse toute modification (c'est aussi verrouillé par des triggers SQLite). La commande `verifier` revérifie tout le journal.
-- **PWA** (`web/`) : elle s'installe depuis Chrome sur Android avec « Ajouter à l'écran d'accueil ». La clé de signature est créée sur le téléphone et n'en sort pas. On peut pointer hors ligne : les événements sont signés, mis en file, puis envoyés dès que le nœud répond.
-  - La saisie d'une journée : départ et retour (dépôt, domicile ou autre chantier), trajets et pause ; le temps sur site est calculé. Corriger ou annuler depuis « Journal ».
-  - Les 7 pointages (départ avec son point de départ, arrivée sur site, pauses, fin de travail, départ du site avec sa destination, arrivée), avec le bouton suivant logique en avant.
-  - L'enchaînement de chantiers : le trajet entre deux chantiers est rattaché au chantier d'arrivée.
-  - Les corrections, qui référencent l'original avec un motif, et les oublis déclarés après coup, avec leur heure de saisie. Tout reste visible.
-  - Une vue semaine par jour et par chantier, avec les trajets qualifiés (atelier/inter-chantiers et domicile), les anomalies et les écarts d'horloge.
-  - L'export CSV (le sien, ou toute l'équipe pour le responsable).
-  - Les chantiers : création, clôture et réouverture, réservées au responsable.
+- **Appli Android** (`android/`) : la clé de signature est créée sur le téléphone et n'en sort pas. On pointe hors ligne (journée : départ, retour, trajets, pause), on écrit et on dépose des photos dans le fil de chaque chantier ; tout part dès que le nœud ou la boîte aux lettres répond.
+- **Console web du nœud** (`web/`, [ADR 0009](docs/decisions/0009-console-web-du-noeud.md)) : servie par le nœud, pour les responsables, sur un ordinateur. Lecture et export seulement : heures de l'équipe par semaine ou par mois avec export CSV, fils des chantiers avec rapport d'intervention à imprimer, équipe, état du nœud. Pour l'ouvrir, aller sur l'adresse du nœud, puis dans l'appli : engrenage (Paramètres), « Ouvrir sur un ordinateur », et scanner le QR affiché. Le navigateur ne garde aucune clé, seulement un cookie de session de 12 h. Rien ne s'écrit depuis la console : tout acte reste signé sur un téléphone.
 
-Pas encore fait : photos et documents, invitation par QR, récap hebdo signé et contresigné, rapport PDF, synchro pair à pair (Iroh) et rappel par notification quand l'appli est fermée. Pour l'instant, le rappel de pointage ouvert s'affiche seulement à l'ouverture de l'appli.
+Pas encore fait : récap hebdo signé et contresigné, synchro pair à pair (Iroh).
 
 ## Format d'un événement
 
@@ -27,7 +21,7 @@ Le texte JSON est signé tel quel (champ `charge`), et son hash SHA-256 sert d'i
 
 ## Déploiement Docker
 
-Il faut Docker et Compose sur la machine, et un proxy ou un tunnel qui expose le nœud en HTTPS. La PWA a besoin du HTTPS pour garder sa clé et fonctionner hors ligne.
+Il faut Docker et Compose sur la machine, et un proxy ou un tunnel qui expose le nœud en HTTPS. La console a besoin du HTTPS pour son cookie de session.
 
 ```sh
 git clone <url-du-depot> pointage && cd pointage
@@ -41,19 +35,17 @@ Tous les réglages d'installation sont dans `.env`, qui n'est jamais versionné.
 - `POINTAGE_ADRESSE` et `POINTAGE_PORT` : où le nœud est publié sur l'hôte (`127.0.0.1:8080` par défaut). Change le port s'il est déjà pris.
 - `COMPOSE_FILE` et `POINTAGE_RESEAU` (optionnels) : rattachent le nœud au réseau Docker d'un tunnel ou d'un proxy en conteneur, qui le joint alors sur `http://pointage:8080`.
 
-**HTTPS obligatoire.** Sur une adresse en `http://` autre que `localhost` (une IP du réseau local par exemple), Chrome bloque la clé de signature et l'adhésion est impossible. Il faut passer par le proxy ou le tunnel HTTPS. La clé est liée à l'adresse de l'appli : un téléphone qui change d'adresse doit être invité de nouveau. Il vaut donc mieux fixer l'adresse définitive avant d'inviter.
+**HTTPS obligatoire pour la console.** Sur une adresse en `http://` autre que `localhost`, le navigateur refuse le cookie de session : la connexion par QR aboutit côté téléphone mais la console reste sur l'écran du QR. Il faut passer par le proxy ou le tunnel HTTPS.
 
 **Premier démarrage.** Le nœud est un pair muet : il archive et relaie, mais ne crée pas l'entreprise (voir [l'ADR 0002](docs/decisions/0002-noeud-pair-muet.md)).
 
-1. Ouvre l'appli dans Chrome et choisis « Créer l'entreprise » : nom de l'entreprise et prénom. Ton appareil en devient le premier responsable.
-2. Dans l'appli, ouvre l'engrenage (Paramètres), section « Synchronisation », et choisis « Inviter le nœud ». L'appli affiche un code.
+1. Dans l'appli Android, choisis « Créer l'entreprise » : nom de l'entreprise et prénom. Ton téléphone en devient le premier responsable.
+2. Dans l'appli, ouvre l'engrenage (Paramètres), règle l'adresse du nœud, puis choisis « Inviter le nœud ». L'appli affiche un code.
 3. Mets ce code dans `.env` (`POINTAGE_INVITATION=…`), puis `docker compose up -d`. À la synchro suivante, le nœud reçoit l'entreprise et la rejoint. `docker logs pointage` le confirme (« nœud rattaché »).
 
 **Inviter.** Dans l'onglet « Équipe », le responsable touche « Inviter » : une feuille affiche aussitôt le QR, le code et « Partager le lien ». L'invité arrive technicien ; le responsable change son rôle en touchant son nom dans l'équipe. Les invitations en cours restent listées, et toucher l'une d'elles créée sur ce téléphone réaffiche son QR. L'autre appareil scanne le QR (avec l'appareil photo, ou avec « Scanner un QR » dans « Rejoindre »), ou bien saisit le code. Chaque code est à usage unique et valable 72 h. Le format du lien est décrit dans [l'ADR 0001](docs/decisions/0001-format-invitation.md).
 
-Une fois l'appareil inscrit, « Ajouter à l'écran d'accueil » installe l'appli.
-
-**Mise à jour** : `git pull && docker compose up -d --build && docker image prune -f`. Le volume `pointage-donnees` est conservé ; `docker image prune -f` supprime l'image précédente, devenue inutile. La compilation réutilise ses caches d'un build à l'autre sans les dupliquer ; pour en plafonner la taille : `docker builder prune -f --max-used-space 5GB`. Les applis ouvertes se rechargent d'elles-mêmes à la synchro suivante (une minute au plus), sauf pendant une saisie.
+**Mise à jour** : `git pull && docker compose up -d --build && docker image prune -f`. Le volume `pointage-donnees` est conservé ; `docker image prune -f` supprime l'image précédente, devenue inutile. La compilation réutilise ses caches d'un build à l'autre sans les dupliquer ; pour en plafonner la taille : `docker builder prune -f --max-used-space 5GB`. La mise à jour redémarre le nœud : les sessions de la console sont fermées, il faut rescanner le QR.
 
 **Sauvegarde** : `docker exec pointage pointage-noeud --donnees /donnees sauvegarde --vers /donnees/sauvegardes` fait une copie cohérente à chaud du journal et de la clé du nœud. Copie-la ensuite hors de la machine, chiffrée. Sans `noeud.cle`, le journal reste vérifiable, mais le nœud perd son identité de membre et doit être invité de nouveau.
 
@@ -61,9 +53,7 @@ Une fois l'appareil inscrit, « Ajouter à l'écran d'accueil » installe l'appl
 
 **Diagnostic** : `docker logs pointage` montre une ligne par appel d'API (méthode, chemin, statut, durée) et la raison de chaque adhésion, envoi ou lecture refusés. Les logs sont anonymes : ni nom, ni code d'invitation, ni adresse IP, ni contenu de pointage. Un appareil n'y apparaît que par les 8 premiers caractères de sa clé.
 
-**Appareil inconnu du nœud** (nœud réinitialisé, ou téléphone inscrit ailleurs) : l'appli affiche « Appareil inconnu de ce nœud » avec un bouton « Réinitialiser ». Il efface les données de l'appli sur le téléphone, y compris les pointages non envoyés, puis rouvre l'adhésion. Ouvrir d'abord le lien d'invitation permet d'avoir le code prérempli.
-
-**Proxy d'authentification devant le nœud** : quand sa session expire, l'appli affiche « Session expirée : recharge la page ». Le pointage continue hors ligne en attendant.
+**Console** : une session dure 12 h et vit en mémoire du nœud (un redémarrage déconnecte tout le monde). L'écran « Nœud » de la console liste les sessions ouvertes et permet d'en fermer une. Un membre qui perd le rôle de responsable perd aussitôt sa session.
 
 ### Boîte aux lettres (sans nœud)
 
@@ -79,12 +69,12 @@ Notifications : rien à installer. Par défaut, l'appli garde une connexion ouve
 
 ```sh
 cd node && cargo run -- --donnees ../donnees serve --web ../web     # http://localhost:8080
-# créer l'entreprise dans l'appli, inviter « Le nœud », puis relancer avec le code :
+# créer l'entreprise dans l'appli Android, inviter le nœud, puis relancer avec le code :
 POINTAGE_INVITATION=XXXX-XXXX-XXXX cargo run -- --donnees ../donnees serve --web ../web
-node tests/heures.test.mjs                               # calcul des heures
+node tests/outils.test.mjs                               # export CSV et périodes de la console
 ```
 
-`localhost` compte comme contexte sécurisé. Ailleurs, la PWA a besoin de HTTPS pour la clé et le hors ligne.
+`localhost` compte comme contexte sécurisé : la console y fonctionne en HTTP.
 
 ## Appli Android (en cours, debug seulement)
 
@@ -96,7 +86,7 @@ cd android && ./gradlew assembleDebug        # compile aussi le cœur Rust (carg
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Téléphone en mode développeur (débogage USB ou Wi-Fi). Pour rejoindre : créer une invitation (onglet Équipe de la PWA ou de l'appli), coller le lien ou le code dans l'appli. L'appli native ne passe pas un proxy d'authentification : en debug, donner l'adresse locale du nœud (HTTP autorisé en debug seulement).
+Téléphone en mode développeur (débogage USB ou Wi-Fi). Pour rejoindre : créer une invitation (onglet Équipe de l'appli), coller le lien ou le code dans l'appli. L'appli native ne passe pas un proxy d'authentification : en debug, donner l'adresse locale du nœud (HTTP autorisé en debug seulement).
 
 ## Contribuer
 

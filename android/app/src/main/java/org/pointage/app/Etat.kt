@@ -333,6 +333,25 @@ class Etat(app: Application) : AndroidViewModel(app) {
         emettre("invitation.annulation", corps, fini)
     }
 
+    /**
+     * Console du nœud (ADR 0009) : signe le défi scanné sur l'ordinateur et l'envoie
+     * à notre propre nœud. Refuse un QR qui ne vient pas du nœud de l'entreprise.
+     */
+    fun ouvrirConsole(defi: DefiConsole, fini: () -> Unit) = lancer {
+        val base = noeud ?: throw IllegalStateException("Aucun nœud réglé : la console est servie par le nœud.")
+        val cleNoeud = withContext(Dispatchers.IO) { appareil.membres() }.filter { it.role == "noeud" }.map { it.cle }
+        if (cleNoeud.none { it.startsWith(defi.debutCle) }) throw IllegalStateException("Ce code ne vient pas du nœud de ton entreprise.")
+        val chemin = "/api/console/defi/${defi.defi}/accepter"
+        withContext(Dispatchers.IO) {
+            try {
+                Reseau(base).postOctets(chemin, ByteArray(0), mapOf("x-pointage-auth" to appareil.enteteAuth("POST $chemin")))
+            } catch (e: java.io.IOException) {
+                throw java.io.IOException(erreurNoeud(e.message), e)
+            }
+        }
+        withContext(Dispatchers.Main) { fini() }
+    }
+
     /** Invitation « noeud » : seul le code est utile, il va dans POINTAGE_INVITATION du nœud. */
     fun inviterNoeud(code: (String) -> Unit) = inviterAvec("noeud") { c, _, _ -> code(c) }
 

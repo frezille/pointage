@@ -15,7 +15,10 @@ import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -38,7 +41,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import org.pointage.app.Arriere
+import org.pointage.app.DefiConsole
+import org.pointage.app.lireDefiConsole
 import org.pointage.app.Etat
 import org.pointage.app.Vue
 
@@ -56,6 +63,14 @@ fun Parametres(etat: Etat, retour: Vue) {
         value = withContext(Dispatchers.IO) { etat.enAttente() }
     }
     val responsable = etat.role == "responsable"
+    var defi by remember { mutableStateOf<DefiConsole?>(null) }
+    var consoleOuverte by remember { mutableStateOf(false) }
+    val scan = rememberLauncherForActivityResult(ScanContract()) { r ->
+        r.contents?.let { t ->
+            defi = lireDefiConsole(t)
+            if (defi == null) etat.message = "Ce code n'est pas celui de la console Pointage."
+        }
+    }
     Scaffold(
         topBar = { BarreHaute("Paramètres", null, { etat.vue = retour }, etat, synchro = false) },
         containerColor = cf.fond,
@@ -85,6 +100,15 @@ fun Parametres(etat: Etat, retour: Vue) {
                 etat.boite?.let { Rangee("Boîte aux lettres", it) }
                 etat.noeud?.let { Rangee("Nœud d'entreprise", it) }
             }
+            if (responsable && etat.noeud != null) {
+                SectionTitre("Console")
+                BoutonDiscret("Ouvrir sur un ordinateur", Modifier.padding(horizontal = 16.dp), !etat.occupe) {
+                    consoleOuverte = false
+                    scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false)
+                        .setOrientationLocked(false).setPrompt("Scanne le code affiché par la console du nœud"))
+                }
+                if (consoleOuverte) Text("Console ouverte sur l'ordinateur.", Modifier.padding(16.dp, 8.dp), color = cf.gris, fontSize = 14.sp)
+            }
             etat.message?.let { Text(it, Modifier.padding(16.dp, 8.dp), color = MaterialTheme.colorScheme.error, fontSize = 14.sp) }
 
             if (etat.boite != null) {
@@ -102,6 +126,19 @@ fun Parametres(etat: Etat, retour: Vue) {
             Rangee("Entreprise", etat.entreprise.orEmpty())
         }
     }
+    defi?.let { d -> ConfirmerConsole(etat, d, { defi = null }) { consoleOuverte = true } }
+}
+
+/** Confirmation avant d'ouvrir la console : elle montre les données de toute l'équipe. */
+@Composable
+private fun ConfirmerConsole(etat: Etat, defi: DefiConsole, fermer: () -> Unit, ouverte: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = fermer,
+        title = { Text("Ouvrir la console ?") },
+        text = { Text("L'ordinateur verra les heures et les fils de toute l'équipe pendant 12 h. Ne scanne que l'écran que tu as devant toi.") },
+        confirmButton = { TextButton({ fermer(); etat.ouvrirConsole(defi, ouverte) }) { Text("Ouvrir") } },
+        dismissButton = { TextButton(fermer) { Text("Annuler") } },
+    )
 }
 
 /** Libellé gris d'une section. */
