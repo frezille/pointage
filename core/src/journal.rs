@@ -64,12 +64,14 @@ const LIEUX_JOURNEE: [&str; 3] = ["atelier", "domicile", "autre"];
 
 /// Types dont ce code connaît les règles (étage 2). Tout autre type est admis
 /// sur les seules règles communes (étage 1), s'il vient d'un membre de terrain.
-/// Les types qui donnent des droits (entreprise, invitation, membre) sont ici :
+/// Les types qui donnent des droits (entreprise, invitation, invitation.annulation, membre, membre.role) sont ici :
 /// ils ne peuvent jamais passer pour un type inconnu.
-const TYPES_CONNUS: [&str; 12] = [
+const TYPES_CONNUS: [&str; 14] = [
     "entreprise",
     "invitation",
+    "invitation.annulation",
     "membre",
+    "membre.role",
     "canal.creation",
     "canal.cloture",
     "canal.reouverture",
@@ -173,6 +175,8 @@ impl Journal {
              CREATE TABLE IF NOT EXISTS invitations (
                code_hash TEXT PRIMARY KEY, hash TEXT NOT NULL UNIQUE, role TEXT NOT NULL,
                expire INTEGER NOT NULL, utilisee_par TEXT);
+             -- Invitations annulées (ADR 0008), dérivé des événements « invitation.annulation ».
+             CREATE TABLE IF NOT EXISTS invitations_annulees (code_hash TEXT PRIMARY KEY);
              -- Le journal est en ajout seul : toute modification ou suppression est refusée.
              CREATE TRIGGER IF NOT EXISTS pas_de_modif BEFORE UPDATE ON evenements
                BEGIN SELECT RAISE(ABORT, 'journal en ajout seul'); END;
@@ -490,11 +494,18 @@ impl Journal {
                 if utilisee.is_some() {
                     return Err("code déjà utilisé".into());
                 }
+                if self.invitation_annulee(&sha256_hex(code.as_bytes()))? {
+                    return Err("invitation annulée".into());
+                }
                 if expire < now_ms() {
                     return Err("code expiré".into());
                 }
                 return Ok(Some(role));
             }
+            "invitation.annulation" if ctx.responsable => {
+                self.admettre_annulation_d_invitation(corps)?
+            }
+            "membre.role" if ctx.responsable => self.admettre_changement_de_role(corps)?,
             "canal.creation" if ctx.responsable => {
                 if corps["client"].as_str().unwrap_or("").trim().is_empty() {
                     return Err("canal : client requis".into());
@@ -595,6 +606,62 @@ impl Journal {
             _ => return Err(format!("type « {type_} » refusé pour cet auteur")),
         }
         Ok(None)
+    }
+
+    /// ADR 0008 : annule une invitation existante, ni utilisée ni déjà annulée.
+    fn admettre_annulation_d_invitation(&self, corps: &Value) -> Result<(), String> {
+        let h = corps["code_hash"].as_str().unwrap_or("");
+        let (_, _, utilisee) = self
+            .invitation(h)?
+            .ok_or("annulation : invitation inconnue")?;
+        if utilisee.is_some() {
+            return Err("annulation : invitation déjà utilisée".into());
+        }
+        if self.invitation_annulee(h)? {
+            return Err("annulation : invitation déjà annulée".into());
+        }
+        Ok(())
+    }
+
+    fn invitation_annulee(&self, code_hash: &str) -> Result<bool, String> {
+        self.db
+            .query_row(
+                "SELECT COUNT(*) FROM invitations_annulees WHERE code_hash=?1",
+                [code_hash],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| n > 0)
+            .map_err(|e| e.to_string())
+    }
+
+    /// ADR 0007 : le rôle d'un membre existant passe de technicien à responsable
+    /// ou l'inverse. Le dernier responsable reste responsable.
+    fn admettre_changement_de_role(&self, corps: &Value) -> Result<(), String> {
+        let nouveau = corps["role"].as_str().unwrap_or("");
+        if !matches!(nouveau, "technicien" | "responsable") {
+            return Err("rôle : technicien ou responsable attendu".into());
+        }
+        let actuel = self
+            .role(corps["membre"].as_str().unwrap_or(""))?
+            .ok_or("rôle : membre inconnu")?;
+        if actuel == "noeud" {
+            return Err("rôle : le nœud n'a pas de rôle à changer".into());
+        }
+        if actuel == nouveau {
+            return Err(format!("rôle : déjà {nouveau}"));
+        }
+        let responsables: i64 = self
+            .db
+            .query_row(
+                "SELECT COUNT(*) FROM membres WHERE role='responsable'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if actuel == "responsable" && responsables <= 1 {
+            return Err("rôle : il faut au moins un responsable".into());
+        }
+        Ok(())
     }
 
     /// Un chantier est clos si sa dernière clôture/réouverture est une clôture.
@@ -752,6 +819,15 @@ impl Journal {
                     )
                 })
             }
+            "invitation.annulation" => self.db.execute(
+                "INSERT INTO invitations_annulees (code_hash) VALUES (?1)",
+                params![corps["code_hash"].as_str()],
+            ),
+            // Le rôle effectif d'un membre est celui de son dernier changement admis.
+            "membre.role" => self.db.execute(
+                "UPDATE membres SET role=?1 WHERE cle=?2",
+                params![corps["role"].as_str(), corps["membre"].as_str()],
+            ),
             _ => Ok(0),
         };
         r.map(|_| ()).map_err(|e| e.to_string())
@@ -1020,6 +1096,176 @@ pub(crate) mod tests {
         // Un technicien n'invite pas.
         let i2 = invitation(&k2, &cle2, 1, &h(&m), "X", "responsable");
         assert!(j.ajouter(&i2.0, &i2.1).is_err());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Responsable (seq suivant 3), technicien inscrit (seq suivant 1) : clés et chaînes.
+    #[allow(clippy::type_complexity)]
+    fn equipe_de_deux() -> (
+        Journal,
+        std::path::PathBuf,
+        (SigningKey, String, String),
+        (SigningKey, String, String),
+    ) {
+        let (mut j, d, k, cle, dernier) = entreprise_adoptee();
+        let i = invitation(&k, &cle, 2, &dernier, "TECH-0001", "technicien");
+        j.ajouter(&i.0, &i.1).unwrap();
+        let (k2, cle2) = appareil();
+        let m = ev(
+            &k2,
+            &cle2,
+            0,
+            None,
+            "membre",
+            json!({"code":"TECH-0001","nom":"Bob"}),
+        );
+        j.ajouter(&m.0, &m.1).unwrap();
+        (j, d, (k, cle, h(&i)), (k2, cle2, h(&m)))
+    }
+
+    #[test]
+    fn annulation_d_invitation() {
+        let (mut j, d, k, cle, dernier) = entreprise_adoptee();
+        let i = invitation(&k, &cle, 2, &dernier, "TECH-0001", "technicien");
+        j.ajouter(&i.0, &i.1).unwrap();
+        let ch = sha256_hex(b"TECH-0001");
+        let annuler = |j: &mut Journal, seq: i64, prec: &str, ch: &str| {
+            let e = ev(
+                &k,
+                &cle,
+                seq,
+                Some(prec),
+                "invitation.annulation",
+                json!({"code_hash": ch, "apercu": "Invitation annulée"}),
+            );
+            j.ajouter(&e.0, &e.1).map(|_| h(&e))
+        };
+        // Code inconnu refusé.
+        let inconnu = sha256_hex(b"AUTRE");
+        assert!(annuler(&mut j, 3, &h(&i), &inconnu).is_err());
+        let a = annuler(&mut j, 3, &h(&i), &ch).unwrap();
+        // Double annulation refusée.
+        assert!(annuler(&mut j, 4, &a, &ch).is_err());
+        // L'adhésion avec le code annulé est refusée.
+        let (k2, cle2) = appareil();
+        let m = ev(
+            &k2,
+            &cle2,
+            0,
+            None,
+            "membre",
+            json!({"code":"TECH-0001","nom":"Bob"}),
+        );
+        assert_eq!(j.ajouter(&m.0, &m.1).unwrap_err(), "invitation annulée");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn annulation_refusee_au_technicien_et_si_deja_utilisee() {
+        let (mut j, d, resp, tech) = equipe_de_deux();
+        let (k2, cle2, prec2) = &tech;
+        let ch = sha256_hex(b"TECH-0001");
+        let e = ev(
+            k2,
+            cle2,
+            1,
+            Some(prec2),
+            "invitation.annulation",
+            json!({"code_hash": ch}),
+        );
+        assert!(j.ajouter(&e.0, &e.1).is_err());
+        let (k, cle, prec) = &resp;
+        let e = ev(
+            k,
+            cle,
+            3,
+            Some(prec),
+            "invitation.annulation",
+            json!({"code_hash": ch}),
+        );
+        assert_eq!(
+            j.ajouter(&e.0, &e.1).unwrap_err(),
+            "annulation : invitation déjà utilisée"
+        );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    fn changer_role(
+        j: &mut Journal,
+        (k, cle, prec): &(SigningKey, String, String),
+        seq: i64,
+        cible: &str,
+        role: &str,
+    ) -> Result<String, String> {
+        let corps = json!({"membre": cible, "role": role, "apercu": "x"});
+        let e = ev(k, cle, seq, Some(prec), "membre.role", corps);
+        j.ajouter(&e.0, &e.1).map(|_| h(&e))
+    }
+
+    fn creation(
+        j: &mut Journal,
+        (k, cle, prec): &(SigningKey, String, String),
+        seq: i64,
+    ) -> Result<Value, String> {
+        let e = ev(
+            k,
+            cle,
+            seq,
+            Some(prec),
+            "canal.creation",
+            json!({"client": "C"}),
+        );
+        j.ajouter(&e.0, &e.1)
+    }
+
+    #[test]
+    fn promotion_puis_retrogradation_changent_les_droits() {
+        let (mut j, d, resp, tech) = equipe_de_deux();
+        assert!(creation(&mut j, &tech, 1).is_err());
+        let h1 = changer_role(&mut j, &resp, 3, &tech.1, "responsable").unwrap();
+        assert_eq!(j.role(&tech.1).unwrap().as_deref(), Some("responsable"));
+        creation(&mut j, &tech, 1).unwrap();
+        let resp = (resp.0, resp.1, h1);
+        changer_role(&mut j, &resp, 4, &tech.1, "technicien").unwrap();
+        assert_eq!(j.role(&tech.1).unwrap().as_deref(), Some("technicien"));
+        let apres = (tech.0, tech.1, String::new());
+        let dernier = j.dernier(&apres.1).unwrap().unwrap().1;
+        assert!(creation(&mut j, &(apres.0, apres.1, dernier), 2).is_err());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn changement_de_role_refuse_dans_les_cas_interdits() {
+        let (mut j, d, resp, tech) = equipe_de_deux();
+        // Un technicien n'émet pas de changement de rôle.
+        assert!(changer_role(&mut j, &tech, 1, &resp.1, "technicien").is_err());
+        // Dernier responsable non rétrogradable.
+        assert!(changer_role(&mut j, &resp, 3, &resp.1, "technicien").is_err());
+        // Rôle identique, rôle inconnu, clé inconnue, nœud.
+        assert!(changer_role(&mut j, &resp, 3, &tech.1, "technicien").is_err());
+        assert!(changer_role(&mut j, &resp, 3, &tech.1, "chef").is_err());
+        assert!(changer_role(&mut j, &resp, 3, &appareil().1, "responsable").is_err());
+        let noeud = j
+            .membres()
+            .unwrap()
+            .into_iter()
+            .find(|m| m.2 == "noeud")
+            .unwrap()
+            .0;
+        assert!(changer_role(&mut j, &resp, 3, &noeud, "responsable").is_err());
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn date_d_adhesion_dans_la_liste_des_membres() {
+        let (j, d, _, tech) = equipe_de_deux();
+        let m = j
+            .membres()
+            .unwrap()
+            .into_iter()
+            .find(|m| m.0 == tech.1)
+            .unwrap();
+        assert!(m.3 > 0);
         std::fs::remove_dir_all(d).unwrap();
     }
 

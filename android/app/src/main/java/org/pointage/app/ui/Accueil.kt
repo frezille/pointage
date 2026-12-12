@@ -1,5 +1,7 @@
 package org.pointage.app.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -13,16 +15,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.journeyapps.barcodescanner.ScanContract
@@ -61,8 +60,8 @@ private fun Creer(etat: Etat, retour: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             Text("Créer", style = MaterialTheme.typography.headlineMedium)
-            OutlinedTextField(entreprise, { entreprise = it }, Modifier.fillMaxWidth(), label = { Text("Entreprise") })
-            OutlinedTextField(prenom, { prenom = it }, Modifier.fillMaxWidth(), label = { Text("Ton prénom") })
+            Champ(entreprise, { entreprise = it }, Modifier.fillMaxWidth(), libelle = "Entreprise")
+            Champ(prenom, { prenom = it }, Modifier.fillMaxWidth(), libelle = "Ton prénom")
             etat.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(
                 onClick = { etat.creer(entreprise, prenom) },
@@ -89,18 +88,17 @@ private fun Rejoindre(etat: Etat, retour: () -> Unit) {
         ) {
             Text("Pointage", style = MaterialTheme.typography.headlineMedium)
             Text("Colle le lien d'invitation reçu du responsable, ou tape le code.")
-            OutlinedTextField(lien, { lien = it }, Modifier.fillMaxWidth(), label = { Text("Lien ou code d'invitation") })
+            Champ(lien, { lien = it }, Modifier.fillMaxWidth(), libelle = "Lien ou code d'invitation")
             OutlinedButton(
                 { scan.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE).setBeepEnabled(false).setOrientationLocked(false)) },
                 Modifier.fillMaxWidth(),
             ) { Text("Scanner") }
-            OutlinedTextField(
+            Champ(
                 adresse, { adresse = it }, Modifier.fillMaxWidth(),
-                label = { Text("Adresse du nœud") },
-                placeholder = { Text(duLien ?: "https://exemple.fr") },
-                supportingText = { Text(if (duLien != null) "Vide : celle du lien." else "Requise avec un code seul.") },
+                libelle = "Adresse du nœud", indice = duLien ?: "https://exemple.fr",
+                aide = if (duLien != null) "Vide : celle du lien." else "Requise avec un code seul.",
             )
-            OutlinedTextField(prenom, { prenom = it }, Modifier.fillMaxWidth(), label = { Text("Ton prénom") })
+            Champ(prenom, { prenom = it }, Modifier.fillMaxWidth(), libelle = "Ton prénom")
             etat.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(
                 onClick = { etat.rejoindre(lien, adresse, prenom) },

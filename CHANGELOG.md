@@ -2,6 +2,31 @@
 
 ## Non publié
 
+### Ajouté (annulation d'invitation)
+- Cœur : type `invitation.annulation` (ADR 0008), émis par un responsable ; l'adhésion avec un code annulé est refusée. Tests Rust (adhésion refusée après annulation, technicien refusé, code inconnu, double annulation, invitation déjà utilisée). Nœud et téléphones à mettre à jour ensemble.
+- Appli Android : appui long sur une invitation en cours (responsable) ouvre une feuille « Annuler l'invitation » ; le même bouton figure dans la feuille du QR. Les invitations annulées disparaissent de l'équipe, le type n'apparaît pas dans le fil. Aucune dépendance.
+
+### Ajouté (invitation et rôles)
+- Cœur : type `membre.role` (ADR 0007), changement de rôle par un responsable ; le rôle effectif sert à toutes les vérifications. Tests Rust (promotion puis chantier, rétrogradation, technicien refusé, dernier responsable, cible inconnue ou nœud, rôle identique). `membres()` renvoie aussi la date d'adhésion. Nœud et téléphones à mettre à jour ensemble.
+- Appli Android : « Inviter » crée tout de suite une invitation technicien et ouvre une feuille du bas avec le QR, le code et « Partager le lien » (plus de formulaire, plus de prénom d'invité) ; toucher un membre (responsable seulement) ouvre le choix du rôle ; le fil affiche « Marc devient responsable » en ligne système. Aucune dépendance.
+- Appli Android : « Inviter » réaffiche l'invitation technicien encore valable plus d'un jour au lieu d'en créer une nouvelle à chaque appui.
+
+### Ajouté (équipe et paramètres)
+- Appli Android : onglet Équipe refondu selon la maquette validée (membres avec rôle et « actif à 9:12 » d'après leur dernier événement reçu, nœud, invitations en cours avec expiration, bouton « Inviter » orange) et écran Paramètres ouvert par un engrenage dans le bandeau des trois onglets (profil, synchronisation avec dernière synchro réussie et envois en attente, adresses de la boîte et du nœud, notifications, à propos). Une invitation est « en cours » tant qu'aucune adhésion n'utilise son code (SHA-256 du code = `code_hash`) ; le prénom invité et le lien ne sont gardés que sur le téléphone créateur, qui peut réafficher le QR. Palette ajoutée à `CouleursFil`, `Champ` accepte une action de clavier. Aucune dépendance, format du journal inchangé.
+
+### Ajouté (écran Semaine)
+- Appli Android : onglet Semaine selon la maquette validée (thème sombre, palette exacte, `bande`, `feuille` et `voile` ajoutés à `CouleursFil`) : en-tête avec numéro de semaine ISO, total sur site, trajets dépôt/domicile/autres et pauses ; liste du lundi au dimanche avec total du jour, pointages à filet orange (corrigé signalé, toucher ouvre le fil) et « Rien · Pointer » pour rattraper un oubli. Bouton « Pointer » et feuille de choix du chantier (ouverts seulement, dernier utilisé en tête) ; `Vue.Saisie` reçoit un `jour` initial. Aucune dépendance ajoutée.
+
+### Ajouté (écran Nouveau chantier)
+- Appli : un seul style de champ de saisie partout ; la hauteur ne change plus quand on commence à taper.
+- Appli Android : la boîte de dialogue de création devient un écran plein selon la maquette validée (thème sombre, palette exacte ajoutée à `CouleursFil`) : client obligatoire avec suggestions des clients déjà connus, équipement, motif en puces ou libre, bouton « Créer » en pilule orange. Le fil du nouveau chantier s'ouvre directement. Format de `canal.creation` inchangé.
+
+### Ajouté (chantiers non lus)
+- Appli Android : liste des chantiers selon la maquette validée (palette exacte, sombre et claire dans `CouleursFil`, barre basse en simple ligne sans indicateur Material), ligne avec avatar, auteur et aperçu du dernier événement, heure (H:mm, « hier », jour abrégé), chantier clos estompé. Non lus : messages, photos et pointages d'autres auteurs après le dernier vu (hash par chantier dans les réglages du téléphone, mis à jour fil ouvert), nom en gras, heure et pastille orange, total sur l'onglet Chantiers. À la mise à jour, l'historique existant est marqué lu une seule fois.
+
+### Ajouté (fil en bulles)
+- Appli Android : fil sobre façon messagerie. Bulles neutres (coin côté auteur réduit, ni bordure ni ombre), nom de l'auteur en gris au-dessus au changement d'auteur, séparateurs de jour (Aujourd'hui, Hier) en simple texte, heure (et date si pas aujourd'hui) au toucher, statut de mes événements en bas à droite de la bulle (horloge en attente, coche envoyé : confirmé par le nœud ou déposé dans la boîte). Pointage en bulle ordinaire : point orange, « 7 h 30 – 16 h 45 », temps sur site dessous, détail au toucher, annulé = heures barrées ; appui long : corriger ou annuler. Photo aux coins arrondis dans la bulle. Cœur : `Journal::envoyes`, pont : `statuts_envoi`. Pas de « reçu par les autres » (demanderait un accusé dans le journal).
+
 ### Décisions
 - Correctifs : plantage de l'appli au démarrage (ViewModel créé dans un snapshot Compose en lecture seule), erreur « Mutex.lock » sur l'écran Chantiers (verrou initialisé après la première synchro), notifications de messages en bandeau avec son et vibration, l'appui sur une notification ouvre le fil du chantier.
 - Appli : synchro automatique quand l'appli est visible (10 s sur un fil ouvert, 30 s ailleurs, et au retour au premier plan) ; l'invitation affiche le rôle choisi.

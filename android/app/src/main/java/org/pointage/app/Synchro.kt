@@ -30,6 +30,9 @@ class Synchro(
     fun lancer() {
         val erreurs = listOf(::viaNoeud, ::viaBoite).mapNotNull { runCatching(it).exceptionOrNull() }
         erreurs.firstOrNull()?.let { throw it }
+        if (prefs.getString("noeud", null) != null || prefs.getString("boite", null) != null) {
+            prefs.edit().putLong("derniere_synchro", System.currentTimeMillis()).apply()
+        }
     }
 
     /** Dépose les événements pas encore déposés, puis lit la suite depuis le dernier rang. */

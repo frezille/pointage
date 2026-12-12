@@ -24,9 +24,15 @@ sealed interface Vue {
     data object Chantiers : Vue
     data object Semaine : Vue
     data object Equipe : Vue
+    data object NouveauChantier : Vue
+    /** Réglages de l'appareil ; `depuis` est l'onglet où revenir. */
+    data class Parametres(val depuis: Vue) : Vue
     data class Fil(val canal: String) : Vue
-    data class Saisie(val canal: String, val corrige: Journee? = null) : Vue
+    data class Saisie(val canal: String, val corrige: Journee? = null, val jour: String? = null) : Vue
 }
+
+/** Invitation émise, ni expirée ni utilisée ; le lien n'est connu que sur l'appareil qui l'a créée. */
+data class InvitationEnCours(val empreinte: String, val role: String, val expire: Long, val lien: String?)
 
 /** Un chantier, d'après les événements canal.* du journal. */
 data class Chantier(val id: String, val client: String, val detail: String, val clos: Boolean, val dernier: Long)
@@ -46,12 +52,21 @@ class Etat(app: Application) : AndroidViewModel(app) {
         private set
     var evenements by mutableStateOf<List<JSONObject>>(emptyList())
         private set
+    /** Hash de mes événements déjà partis (nœud ou boîte). */
+    var envoyes by mutableStateOf<Set<String>>(emptySet())
+    /** Heure de la dernière synchro réussie (0 : jamais). */
+    var derniereSynchro by mutableStateOf(prefs.getLong("derniere_synchro", 0L))
+        private set
     var noms by mutableStateOf<Map<String, String>>(emptyMap())
         private set
     var message by mutableStateOf<String?>(null)
     var occupe by mutableStateOf(false)
         private set
     var vue by mutableStateOf<Vue>(Vue.Chantiers)
+
+    /** Dernier événement vu (hash) par chantier, gardé sur ce téléphone seulement. */
+    var vus by mutableStateOf<Map<String, String>>(emptyMap())
+        private set
 
     /** Réveils : null tant qu'on ne sait pas, false s'il n'y a aucun distributeur UnifiedPush. */
     var notifications by mutableStateOf<Arriere.Mode?>(null)
@@ -76,6 +91,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
         // Adhésion interrompue : la genèse attendue est gardée dans les réglages.
         prefs.getString("entreprise_attendue", null)?.let { appareil.attendreEntreprise(it) }
         recharger()
+        initialiserVus()
         if (noeud != null || boite != null) {
             Synchro.planifier(app)
             synchroniser()
@@ -95,10 +111,35 @@ class Etat(app: Application) : AndroidViewModel(app) {
     private fun recharger() {
         val tab = JSONArray(appareil.evenementsJson())
         evenements = (0 until tab.length()).map { tab.getJSONObject(it) }
+        envoyes = appareil.statutsEnvoi().toSet()
         noms = appareil.membres().associate { it.cle to it.nom }
         role = appareil.role()
         entreprise = appareil.entreprise()
+        derniereSynchro = prefs.getLong("derniere_synchro", 0L)
     }
+
+    /** Mise à jour de l'appli : l'historique existant est déjà lu, seules les nouveautés comptent (une seule fois). */
+    private fun initialiserVus() {
+        if (!prefs.getBoolean("vus_initialises", false)) {
+            val ed = prefs.edit().putBoolean("vus_initialises", true)
+            for (c in chantiers()) {
+                if (!prefs.contains("vu_${c.id}")) fil(c.id).lastOrNull()?.let { ed.putString("vu_${c.id}", it.optString("hash")) }
+            }
+            ed.apply()
+        }
+        vus = prefs.all.filterKeys { it.startsWith("vu_") }
+            .mapNotNull { (k, v) -> (v as? String)?.let { k.removePrefix("vu_") to it } }.toMap()
+    }
+
+    /** Le fil est affiché : tout ce qu'il contient est lu. */
+    fun marquerVu(canal: String) {
+        val dernier = fil(canal).lastOrNull()?.optString("hash") ?: return
+        if (vus[canal] == dernier) return
+        prefs.edit().putString("vu_$canal", dernier).apply()
+        vus = vus + (canal to dernier)
+    }
+
+    fun nonLus(canal: String): Int = compterNonLus(fil(canal), vus[canal], moi)
 
     private fun lancer(action: suspend () -> Unit) {
         if (occupe) return
@@ -178,7 +219,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) { appareil.creerEntreprise(entreprise, prenom) }
     }
 
-    /** Adresse du nœud (invité depuis l'onglet Équipe) : enregistrée, puis première synchro. */
+    /** Adresse du nœud (Paramètres) : enregistrée, puis première synchro. */
     fun reglerNoeud(adresse: String) {
         val base = adresse.trim().trimEnd('/')
         prefs.edit().putString("noeud", base.ifEmpty { null }).apply()
@@ -189,13 +230,13 @@ class Etat(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Adresse de la boîte aux lettres (onglet Équipe) : enregistrée, puis première synchro. */
     fun reglerArrierePlan(actif: Boolean) {
         prefs.edit().putBoolean("arriere_plan", actif).apply()
         arrierePlan = actif
         notifications = Arriere.appliquer(getApplication())
     }
 
+    /** Adresse de la boîte aux lettres (Paramètres) : enregistrée, puis première synchro. */
     fun reglerBoite(adresse: String) {
         val base = adresse.trim().trimEnd('/')
         prefs.edit().putString("boite", base.ifEmpty { null }).apply()
@@ -215,6 +256,18 @@ class Etat(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.Main) { ensuite() }
         withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
     }
+
+    /** Émet canal.creation puis ouvre le fil du nouveau canal (son identifiant est le hash de l'événement). */
+    fun creerChantier(client: String, equipement: String, motif: String) = lancer {
+        val corps = JSONObject().put("client", client.trim()).put("equipement", equipement.trim()).put("motif", motif.trim())
+        val canal = withContext(Dispatchers.IO) { appareil.emettre("canal.creation", corps.toString()) }
+        withContext(Dispatchers.Main) { vue = Vue.Fil(canal) }
+        withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
+    }
+
+    /** Clients déjà connus, d'après les canal.creation, sans doublon. */
+    fun clientsConnus(): List<String> = evenements.filter { it.optString("type") == "canal.creation" }
+        .mapNotNull { it.optJSONObject("corps")?.optString("client")?.takeIf { c -> c.isNotBlank() } }.distinct()
 
     fun cloturer(canal: String, clos: Boolean) =
         emettre(if (clos) "canal.cloture" else "canal.reouverture", JSONObject().put("canal", canal))
@@ -240,38 +293,109 @@ class Etat(app: Application) : AndroidViewModel(app) {
 
     /**
      * Invitation comme la PWA : seul le hash du code entre dans le journal, le code
-     * ne circule que dans le lien, valable 72 h.
+     * ne circule que dans le lien, valable 72 h. On arrive technicien : le rôle se change ensuite (ADR 0007).
      */
-    fun inviter(role: String, lien: (String) -> Unit) {
+    fun inviter(lien: (String, String) -> Unit) {
         // Sans nœud, l'hôte du lien est la boîte (b=1). La clé n'est que dans le fragment (#).
         val base = noeud ?: boite
         if (base == null) {
             message = "Invitation impossible : configure d'abord le nœud ou la boîte."
             return
         }
+        // Une invitation à moi encore valable plus d'un jour se réaffiche au lieu d'en créer une autre.
+        val reutilisable = invitationsEnCours().lastOrNull {
+            it.role == "technicien" && it.lien != null && it.expire - System.currentTimeMillis() > 24 * 3_600_000L
+        }
+        if (reutilisable != null) {
+            lien(reutilisable.lien!!, reutilisable.empreinte)
+            return
+        }
         val cle = appareil.cleEntreprise()?.let { "&k=${cleEnBase64(it)}" } ?: ""
         val genre = if (noeud == null) "&b=1" else ""
-        inviterAvec(role) { code, id -> lien("$base/#rejoindre=$code&e=$id$cle$genre&v=2") }
+        inviterAvec("technicien") { code, id, empreinte ->
+            val url = "$base/#rejoindre=$code&e=$id$cle$genre&v=2"
+            // Gardé sur ce téléphone seulement (le code n'est pas dans le journal) pour réafficher le QR.
+            prefs.edit().putString("lien_$empreinte", url).apply()
+            lien(url, empreinte)
+        }
+    }
+
+    /** Change le rôle d'un membre (ADR 0007) ; le cœur refuse, par exemple, de retirer le dernier responsable. */
+    fun changerRole(cle: String, prenom: String, role: String, fini: () -> Unit) {
+        val corps = JSONObject().put("membre", cle).put("role", role)
+            .put("apercu", "$prenom devient $role")
+        emettre("membre.role", corps, fini)
+    }
+
+    /** Annule une invitation (ADR 0008) : son code ne sera plus accepté, le cœur refuse si elle a déjà servi. */
+    fun annulerInvitation(empreinte: String, fini: () -> Unit) {
+        val corps = JSONObject().put("code_hash", empreinte).put("apercu", "Invitation annulée")
+        emettre("invitation.annulation", corps, fini)
     }
 
     /** Invitation « noeud » : seul le code est utile, il va dans POINTAGE_INVITATION du nœud. */
-    fun inviterNoeud(code: (String) -> Unit) = inviterAvec("noeud") { c, _ -> code(c) }
+    fun inviterNoeud(code: (String) -> Unit) = inviterAvec("noeud") { c, _, _ -> code(c) }
 
-    private fun inviterAvec(role: String, fin: (String, String) -> Unit) {
+    private fun inviterAvec(role: String, fin: (String, String, String) -> Unit) {
         val id = appareil.idEntreprise() ?: return
         val alphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
         val hasard = java.security.SecureRandom()
         val code = (0 until 12).joinToString("") { i ->
             (if (i > 0 && i % 4 == 0) "-" else "") + alphabet[hasard.nextInt(alphabet.length)]
         }
-        val empreinte = java.security.MessageDigest.getInstance("SHA-256").digest(code.toByteArray())
-            .joinToString("") { "%02x".format(it) }
+        val empreinte = empreinteCode(code)
         val corps = JSONObject().put("code_hash", empreinte).put("role", role)
             .put("expire", System.currentTimeMillis() + 72 * 3_600_000L)
-        emettre("invitation", corps) { fin(code, id) }
+        emettre("invitation", corps) { fin(code, id, empreinte) }
     }
 
+    private fun empreinteCode(code: String): String =
+        java.security.MessageDigest.getInstance("SHA-256").digest(code.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+
     // ---------- état dérivé du journal ----------
+
+    /**
+     * Invitations ni expirées, ni annulées, ni utilisées. Une adhésion (`membre`) porte le code en clair :
+     * son SHA-256 (code normalisé en majuscules, comme le cœur) est le `code_hash` de l'invitation.
+     */
+    fun invitationsEnCours(): List<InvitationEnCours> {
+        val maintenant = System.currentTimeMillis()
+        val utilisees = evenements.filter { it.optString("type") == "membre" }
+            .mapNotNull { it.optJSONObject("corps")?.optString("code")?.takeIf { c -> c.isNotBlank() } }
+            .map { empreinteCode(it.trim().uppercase()) }.toSet()
+        val annulees = evenements.filter { it.optString("type") == "invitation.annulation" }
+            .mapNotNull { it.optJSONObject("corps")?.optString("code_hash") }.toSet()
+        return evenements.filter { it.optString("type") == "invitation" }.mapNotNull { e ->
+            val c = e.optJSONObject("corps") ?: return@mapNotNull null
+            val h = c.optString("code_hash")
+            val expire = c.optLong("expire")
+            if (h in utilisees || h in annulees || expire <= maintenant) return@mapNotNull null
+            val moi = e.optString("auteur") == moi
+            InvitationEnCours(h, c.optString("role"), expire,
+                if (moi) prefs.getString("lien_$h", null) else null)
+        }.sortedBy { it.expire }
+    }
+
+    /** Dernier événement reçu de chaque membre (ts, à défaut recu_le), par clé. */
+    fun derniereActivite(): Map<String, Long> {
+        val m = HashMap<String, Long>()
+        for (e in evenements) {
+            val t = e.optLong("ts").takeIf { it > 0 } ?: e.optLong("recu_le")
+            val a = e.optString("auteur")
+            if (t > (m[a] ?: 0L)) m[a] = t
+        }
+        return m
+    }
+
+    /** (événements à envoyer ou déposer, enveloppes reçues pas encore admissibles) ; à appeler hors du fil principal. */
+    fun enAttente(): Pair<Int, Int> {
+        val envoi = maxOf(
+            if (noeud != null) runCatching { appareil.aEnvoyer().size }.getOrDefault(0) else 0,
+            if (boite != null) runCatching { appareil.aDeposer().size }.getOrDefault(0) else 0,
+        )
+        return envoi to appareil.enAttente().toInt()
+    }
 
     fun chantiers(): List<Chantier> {
         val m = linkedMapOf<String, Chantier>()
@@ -299,8 +423,9 @@ class Etat(app: Application) : AndroidViewModel(app) {
             it.optString("hash") == canal || it.optJSONObject("corps")?.optString("canal") == canal
         }
         val hashes = duCanal.map { it.optString("hash") }.toSet()
+        val creation = duCanal.firstOrNull()?.optLong("ts") ?: 0L
         return evenements.filter { e ->
-            e in duCanal || (e.optString("type") == "correction" && e.optJSONObject("corps")?.optString("ref") in hashes)
+            e in duCanal || (e.optString("type") == "membre.role" && e.optLong("ts") >= creation) || (e.optString("type") == "correction" && e.optJSONObject("corps")?.optString("ref") in hashes)
         }
     }
 
