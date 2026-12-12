@@ -137,6 +137,7 @@ async fn main() {
                 .route("/api/info", get(info))
                 .route("/api/qr", post(qr))
                 .route("/api/evenements", post(publier).get(lire))
+                .route("/api/fichiers/manquants", get(fichiers_manquants))
                 .route(
                     "/api/fichiers/{hash}",
                     get(lire_fichier)
@@ -471,6 +472,34 @@ async fn deposer_fichier(
         err(StatusCode::INTERNAL_SERVER_ERROR, "écriture impossible")
     })?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Au plus autant de hashes par réponse : l'appareil repasse à la synchro suivante.
+const MANQUANTS_MAX: usize = 500;
+
+/// Fichiers cités par le journal et absents du disque du nœud (ADR 0011) : tout
+/// membre qui en possède un le dépose par PUT, quel qu'en soit l'auteur.
+async fn fichiers_manquants(State(e): State<Etat>, h: HeaderMap) -> Result<Json<Value>, Erreur> {
+    let auth = h
+        .get("x-pointage-auth")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "authentification manquante"))?;
+    let j = e.lock().await;
+    j.authentifier(auth, "GET /api/fichiers/manquants")
+        .map_err(|x| err(StatusCode::UNAUTHORIZED, x))?;
+    let cites = j
+        .fichiers_cites()
+        .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "journal illisible"))?;
+    drop(j);
+    let dossier = DOSSIER_FICHIERS
+        .get()
+        .ok_or_else(|| err(StatusCode::INTERNAL_SERVER_ERROR, "stockage indisponible"))?;
+    let manquants: Vec<String> = cites
+        .into_iter()
+        .filter(|f| !dossier.join(f).exists())
+        .take(MANQUANTS_MAX)
+        .collect();
+    Ok(Json(json!({ "manquants": manquants })))
 }
 
 /// Lecture d'un fichier déposé, réservée aux membres.

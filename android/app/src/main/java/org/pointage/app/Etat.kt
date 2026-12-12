@@ -132,6 +132,12 @@ class Etat(app: Application) : AndroidViewModel(app) {
     }
 
     /** Le fil est affiché : tout ce qu'il contient est lu. */
+    /** Fil ouvert : un chantier clôturé charge ses photos maintenant, pas à l'inscription (ADR 0011). */
+    fun afficherFil(canal: String) {
+        synchro.canalAffiche = canal
+        if (chantiers().firstOrNull { it.id == canal }?.clos == true) synchroniser()
+    }
+
     fun marquerVu(canal: String) {
         val dernier = fil(canal).lastOrNull()?.optString("hash") ?: return
         if (vus[canal] == dernier) return

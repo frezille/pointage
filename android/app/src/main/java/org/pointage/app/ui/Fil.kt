@@ -71,6 +71,7 @@ fun Fil(etat: Etat, canal: String) {
     var choix by remember { mutableStateOf<Journee?>(null) }
     val liste = rememberLazyListState()
     LaunchedEffect(evs.size) { if (evs.isNotEmpty()) liste.scrollToItem(evs.size - 1) }
+    LaunchedEffect(canal) { etat.afficherFil(canal) }
     // Fil visible : ce qui arrive est lu aussitôt.
     LaunchedEffect(evs.size) { etat.marquerVu(canal) }
     // Le clavier s'ouvre : on garde le dernier message visible.

@@ -881,6 +881,28 @@ impl Journal {
         .map_err(|e| e.to_string())
     }
 
+    /// Fichiers cités par les photos du journal (SHA-256), sans doublon. Sert à savoir
+    /// lesquels réclamer aux autres pairs (ADR 0011).
+    pub fn fichiers_cites(&self) -> Result<Vec<String>, String> {
+        let mut st = self
+            .db
+            .prepare(
+                "SELECT DISTINCT json_extract(charge, '$.corps.fichier') FROM evenements
+                 WHERE type = 'message.photo' ORDER BY rang",
+            )
+            .map_err(|e| e.to_string())?;
+        let cites: Vec<Option<String>> = st
+            .query_map([], |r| r.get(0))
+            .map_err(|e| e.to_string())?
+            .collect::<Result<_, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(cites
+            .into_iter()
+            .flatten()
+            .filter(|f| hash_valide(f))
+            .collect())
+    }
+
     /// Copie cohérente (VACUUM INTO) du journal et de la clé du nœud, possible à chaud.
     pub fn sauvegarder(&self, vers: &Path) -> Result<String, String> {
         let stamp = now_ms() / 1000;
@@ -1448,6 +1470,11 @@ pub(crate) mod tests {
         assert!(j.ajouter(&b.0, &b.1).is_err(), "trop gros");
         let b = p(2, &h(&a), json!({"canal":canal,"fichier":hash,"taille":0}));
         assert!(j.ajouter(&b.0, &b.1).is_err(), "vide");
+        assert_eq!(
+            j.fichiers_cites().unwrap(),
+            vec![hash.clone()],
+            "fichiers cités"
+        );
         let b = p(
             2,
             &h(&a),

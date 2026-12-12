@@ -12,7 +12,7 @@
 - Appli Android : Paramètres, « Scanner le code du nœud » lit les deux QR (console et rattachement). Pour un nœud vierge : adresse affichée, confirmation, invitation « nœud » créée, journal complet envoyé, adresse du nœud réglée.
 
 ### Corrigé
-- Appli Android : les photos reçues par la boîte (d'un autre appareil sans nœud) sont aussi déposées sur le nœud, et un nœud rattaché ou remplacé après coup reçoit toutes les photos que l'appareil possède (liste d'envoi tenue par nœud).
+- Photos : le pair à qui une photo manque la réclame (ADR 0011). Route `GET /api/fichiers/manquants` sur le nœud ; à chaque synchro, l'appli dépose celles qu'elle a, quel qu'en soit l'auteur (dont celles reçues par la boîte). Corrige les photos absentes d'un nœud rattaché après coup. L'appli ne télécharge plus d'office les photos d'un chantier clôturé : seulement à l'ouverture de son fil.
 - Console : l'attente du scan s'arrête quand l'onglet est caché, et après 5 codes expirés sans scan (bouton « Afficher un code ») ; plus de requête toutes les 2 s sans fin.
 
 ### Retiré
