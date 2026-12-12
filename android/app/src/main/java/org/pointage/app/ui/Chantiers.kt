@@ -43,7 +43,7 @@ import org.pointage.app.Etat
 import org.pointage.app.Vue
 
 @Composable
-fun BarreHaute(titre: String, sousTitre: String?, retour: (() -> Unit)?, etat: Etat, synchro: Boolean = true, plus: @Composable () -> Unit = {}) {
+fun BarreHaute(titre: String, sousTitre: String?, retour: (() -> Unit)?, etat: Etat, synchro: Boolean = true, engrenage: (() -> Unit)? = null, plus: @Composable () -> Unit = {}) {
     TopAppBar(
         title = {
             Column {
@@ -55,6 +55,7 @@ fun BarreHaute(titre: String, sousTitre: String?, retour: (() -> Unit)?, etat: E
         actions = {
             plus()
             if (synchro) IconButton({ etat.synchroniser() }, enabled = !etat.occupe) { Icon(Pictos.synchro, "Synchroniser") }
+            engrenage?.let { IconButton(it) { Icon(Pictos.engrenage, "Paramètres") } }
         },
         colors = TopAppBarDefaults.topAppBarColors(
             containerColor = Cobalt, titleContentColor = Color.White,
@@ -67,7 +68,7 @@ fun BarreHaute(titre: String, sousTitre: String?, retour: (() -> Unit)?, etat: E
 fun Chantiers(etat: Etat) {
     val liste = etat.chantiers()
     Scaffold(
-        topBar = { BarreHaute("Chantiers", etat.entreprise, null, etat) },
+        topBar = { BarreHaute("Chantiers", etat.entreprise, null, etat, engrenage = { etat.vue = Vue.Parametres(etat.vue) }) },
         bottomBar = { BarreBasse(etat) },
         containerColor = couleursFil().fond,
         floatingActionButton = {

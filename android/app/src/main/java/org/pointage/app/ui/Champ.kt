@@ -8,6 +8,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -39,6 +42,7 @@ fun Champ(
     uneLigne: Boolean = true,
     lignesMax: Int = 4,
     coins: Dp = 14.dp,
+    actionClavier: (() -> Unit)? = null,
 ) {
     val cf = couleursFil()
     var focus by remember { mutableStateOf(false) }
@@ -54,6 +58,8 @@ fun Champ(
             singleLine = uneLigne,
             maxLines = if (uneLigne) 1 else lignesMax,
             textStyle = style,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            keyboardActions = KeyboardActions(onDone = { actionClavier?.invoke() }),
             cursorBrush = SolidColor(cf.texte),
             decorationBox = { interieur ->
                 Box(Modifier.padding(horizontal = 14.dp, vertical = 13.dp)) {

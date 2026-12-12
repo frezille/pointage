@@ -83,7 +83,7 @@ fun Semaine(etat: Etat) {
 
     Scaffold(
         containerColor = cf.fond,
-        topBar = { BarreHaute("Ma semaine", null, null, etat) },
+        topBar = { BarreHaute("Ma semaine", null, null, etat, engrenage = { etat.vue = Vue.Parametres(etat.vue) }) },
         bottomBar = { BarreBasse(etat) },
     ) { p ->
         Box(Modifier.padding(p).fillMaxSize()) {

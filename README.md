@@ -46,10 +46,10 @@ Tous les réglages d'installation sont dans `.env`, qui n'est jamais versionné.
 **Premier démarrage.** Le nœud est un pair muet : il archive et relaie, mais ne crée pas l'entreprise (voir [l'ADR 0002](docs/decisions/0002-noeud-pair-muet.md)).
 
 1. Ouvre l'appli dans Chrome et choisis « Créer l'entreprise » : nom de l'entreprise et prénom. Ton appareil en devient le premier responsable.
-2. Dans l'onglet « Équipe », choisis « Le nœud ». L'appli affiche un code.
+2. Dans l'appli, ouvre l'engrenage (Paramètres), section « Synchronisation », et choisis « Inviter le nœud ». L'appli affiche un code.
 3. Mets ce code dans `.env` (`POINTAGE_INVITATION=…`), puis `docker compose up -d`. À la synchro suivante, le nœud reçoit l'entreprise et la rejoint. `docker logs pointage` le confirme (« nœud rattaché »).
 
-**Inviter.** Dans l'onglet « Équipe », le responsable choisit « Un technicien » ou « Un responsable ». L'appli affiche un QR, le code et un lien à partager. L'autre appareil scanne le QR (avec l'appareil photo, ou avec « Scanner un QR » dans « Rejoindre »), ou bien saisit le code. Chaque code est à usage unique et valable 72 h. Le format du lien est décrit dans [l'ADR 0001](docs/decisions/0001-format-invitation.md).
+**Inviter.** Dans l'onglet « Équipe », le responsable touche « Inviter » et choisit technicien ou responsable ; les invitations en cours restent listées, et toucher l'une d'elles créée sur ce téléphone réaffiche son QR. L'appli affiche un QR, le code et un lien à partager. L'autre appareil scanne le QR (avec l'appareil photo, ou avec « Scanner un QR » dans « Rejoindre »), ou bien saisit le code. Chaque code est à usage unique et valable 72 h. Le format du lien est décrit dans [l'ADR 0001](docs/decisions/0001-format-invitation.md).
 
 Une fois l'appareil inscrit, « Ajouter à l'écran d'accueil » installe l'appli.
 
@@ -67,9 +67,9 @@ Une fois l'appareil inscrit, « Ajouter à l'écran d'accueil » installe l'appl
 
 ### Boîte aux lettres (sans nœud)
 
-`pointage-noeud --donnees /donnees serve --boite --adresse 127.0.0.1:8080` lance seulement la boîte aux lettres : elle stocke des enveloppes chiffrées (`/donnees/boite.sqlite`) qu'elle ne peut pas lire, sans journal ni clé de nœud. Comme le nœud, elle s'expose derrière un proxy ou un tunnel HTTPS choisi par l'installateur, et l'appli y accède par une adresse du type `https://exemple.fr`. Dans l'appli : onglet Équipe, « Boîte aux lettres ». Le lien d'invitation porte la clé de l'entreprise dans son fragment (`#`), qui n'est jamais envoyé au serveur. Format et routes : `docs/boite.md`.
+`pointage-noeud --donnees /donnees serve --boite --adresse 127.0.0.1:8080` lance seulement la boîte aux lettres : elle stocke des enveloppes chiffrées (`/donnees/boite.sqlite`) qu'elle ne peut pas lire, sans journal ni clé de nœud. Comme le nœud, elle s'expose derrière un proxy ou un tunnel HTTPS choisi par l'installateur, et l'appli y accède par une adresse du type `https://exemple.fr`. Dans l'appli : engrenage (Paramètres), « Boîte aux lettres ». Le lien d'invitation porte la clé de l'entreprise dans son fragment (`#`), qui n'est jamais envoyé au serveur. Format et routes : `docs/boite.md`.
 
-Notifications : rien à installer. Par défaut, l'appli garde une connexion ouverte avec la boîte (service Android « Pointage : à l'écoute », sans Google ni appli tierce) et notifie dès qu'un dépôt arrive ; l'onglet Équipe affiche « Notifications : directes » et un interrupteur « Notifications en arrière-plan ». Option : si un distributeur UnifiedPush est déjà installé sur le téléphone, l'appli l'utilise seule (« Notifications : UnifiedPush »). Dans ce cas la boîte crée sa clé VAPID au premier démarrage (`vapid.cle` dans le dossier des données, à sauvegarder comme un secret) et envoie des réveils vides et chiffrés ; elle doit pouvoir joindre le serveur du distributeur en HTTPS. `POINTAGE_VAPID_SUB` fixe le contact transmis (`mailto:admin@exemple.fr` par défaut). Derrière un proxy, la requête d'attente dure jusqu'à 50 s : le délai de lecture du proxy doit dépasser 60 s.
+Notifications : rien à installer. Par défaut, l'appli garde une connexion ouverte avec la boîte (service Android « Pointage : à l'écoute », sans Google ni appli tierce) et notifie dès qu'un dépôt arrive ; Paramètres affiche le mode (« Directes ») et un interrupteur « En arrière-plan ». Option : si un distributeur UnifiedPush est déjà installé sur le téléphone, l'appli l'utilise seule (mode « UnifiedPush »). Dans ce cas la boîte crée sa clé VAPID au premier démarrage (`vapid.cle` dans le dossier des données, à sauvegarder comme un secret) et envoie des réveils vides et chiffrés ; elle doit pouvoir joindre le serveur du distributeur en HTTPS. `POINTAGE_VAPID_SUB` fixe le contact transmis (`mailto:admin@exemple.fr` par défaut). Derrière un proxy, la requête d'attente dure jusqu'à 50 s : le délai de lecture du proxy doit dépasser 60 s.
 
 ### Variante VPS sans Docker
 

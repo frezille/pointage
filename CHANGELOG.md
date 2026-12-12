@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### Ajouté (équipe et paramètres)
+- Appli Android : onglet Équipe refondu selon la maquette validée (membres avec rôle et « actif à 9:12 » d'après leur dernier événement reçu, nœud, invitations en cours avec expiration, bouton « Inviter » orange) et écran Paramètres ouvert par un engrenage dans le bandeau des trois onglets (profil, synchronisation avec dernière synchro réussie et envois en attente, adresses de la boîte et du nœud, notifications, à propos). Une invitation est « en cours » tant qu'aucune adhésion n'utilise son code (SHA-256 du code = `code_hash`) ; le prénom invité et le lien ne sont gardés que sur le téléphone créateur, qui peut réafficher le QR. Palette ajoutée à `CouleursFil`, `Champ` accepte une action de clavier. Aucune dépendance, format du journal inchangé.
+
 ### Ajouté (écran Semaine)
 - Appli Android : onglet Semaine selon la maquette validée (thème sombre, palette exacte, `bande`, `feuille` et `voile` ajoutés à `CouleursFil`) : en-tête avec numéro de semaine ISO, total sur site, trajets dépôt/domicile/autres et pauses ; liste du lundi au dimanche avec total du jour, pointages à filet orange (corrigé signalé, toucher ouvre le fil) et « Rien · Pointer » pour rattraper un oubli. Bouton « Pointer » et feuille de choix du chantier (ouverts seulement, dernier utilisé en tête) ; `Vue.Saisie` reçoit un `jour` initial. Aucune dépendance ajoutée.
 
