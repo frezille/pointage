@@ -93,33 +93,46 @@ class Synchro(
         val envoi = appareil.aEnvoyer()
         if (envoi.isNotEmpty()) {
             // Le fichier d'abord, pour qu'il soit là quand l'événement arrive.
-            deposerPhotos(r)
+            deposerPhotos(r, cleDuNoeud())
             val rep = JSONObject(r.post("/api/evenements", lot(envoi)))
             val acquis = rep.optJSONArray("acquis") ?: JSONArray()
             for (i in 0 until acquis.length()) appareil.confirmer(acquis.getJSONObject(i).getString("hash"))
             if (rep.has("rejet")) error("Refusé par le nœud : ${rep.getString("rejet")}")
         }
         recevoir(r)
+        // Encore après la réception : un nœud tout juste rattaché n'est connu qu'à partir d'ici.
+        deposerPhotos(r, cleDuNoeud())
         telechargerPhotos(r)
     }
+
+    /** Identité du nœud de l'entreprise : un nœud remplacé ou rattaché après coup n'a encore aucune photo. */
+    private fun cleDuNoeud(): String =
+        appareil.membres().filter { it.role == "noeud" }.map { it.cle }.sorted().joinToString(",").ifEmpty { "inconnu" }
 
     private fun photos(): List<JSONObject> {
         val tab = JSONArray(appareil.evenementsJson())
         return (0 until tab.length()).map { tab.getJSONObject(it) }.filter { it.optString("type") == "message.photo" }
     }
 
-    /** Envoie par PUT mes photos pas encore déposées ; idempotent, la liste « envoyés » évite de répéter. */
-    private fun deposerPhotos(r: Reseau) {
-        val envoyes = prefs.getStringSet("photos_envoyees", emptySet())!!.toMutableSet()
-        val moi = appareil.clePublique()
-        for (e in photos().filter { it.optString("auteur") == moi }) {
-            val hash = e.getJSONObject("corps").getString("fichier")
+    /**
+     * Envoie par PUT les photos que l'appareil a et que ce nœud n'a pas encore reçues de lui : les miennes,
+     * mais aussi celles reçues par la boîte, qu'un appareil sans nœud n'a pas pu lui donner. Idempotent
+     * (le nœud répond 204 s'il l'a déjà) ; la liste est tenue par nœud, pour qu'un nouveau nœud les reçoive toutes.
+     */
+    private fun deposerPhotos(r: Reseau, noeud: String) {
+        val cle = "photos_envoyees:$noeud"
+        val envoyes = prefs.getStringSet(cle, emptySet())!!.toMutableSet()
+        for (e in photos()) {
+            val hash = e.getJSONObject("corps").optString("fichier")
             val f = File(dossier, hash)
             if (hash in envoyes || !f.exists()) continue
             val chemin = "/api/fichiers/$hash"
-            r.put(chemin, f.readBytes(), mapOf("x-pointage-auth" to appareil.enteteAuth("PUT $chemin")))
-            envoyes.add(hash)
-            prefs.edit().putStringSet("photos_envoyees", envoyes).apply()
+            // Une photo refusée (trop lourde, abîmée) ne bloque pas les autres ; on la retentera.
+            runCatching { r.put(chemin, f.readBytes(), mapOf("x-pointage-auth" to appareil.enteteAuth("PUT $chemin"))) }
+                .onSuccess {
+                    envoyes.add(hash)
+                    prefs.edit().putStringSet(cle, envoyes).apply()
+                }
         }
     }
 

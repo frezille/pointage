@@ -86,17 +86,26 @@ async function vierge() {
   rendre();
 }
 
-/** Attend le scan : le nœud répond 202 tant que le téléphone n'a pas signé. */
+/** Codes affichés d'affilée sans scan ; au-delà, on attend un clic pour ne pas interroger le nœud sans fin. */
+const CODES_MAX = 5;
+let codesAffiches = 0;
+
+/** Attend le scan : le nœud répond 202 tant que le téléphone n'a pas signé. Rien quand l'onglet est caché. */
 async function attendreScan() {
-  if (D) return;
-  if (!connexion || connexion.erreur || connexion.vierge || Date.now() > connexion.expire) await nouveauDefi();
+  if (D || document.visibilityState !== "visible" || connexion?.enPause) return;
+  const perime = !connexion || connexion.erreur || connexion.vierge || Date.now() > connexion.expire;
+  if (perime && connexion?.defi && ++codesAffiches >= CODES_MAX) {
+    connexion = { enPause: true, entreprise: connexion.entreprise };
+    return rendre();
+  }
+  if (perime) await nouveauDefi();
   else if (connexion.defi) {
     try {
       const r = await fetch("/api/console/session", {
         method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ defi: connexion.defi, secret: connexion.secret }),
       });
-      if (r.status === 200) { connexion = null; return charger(); }
+      if (r.status === 200) { connexion = null; codesAffiches = 0; return charger(); }
       if (r.status === 410) await nouveauDefi();
     } catch { /* réseau coupé : on réessaie au prochain tour */ }
   }
@@ -158,7 +167,7 @@ function ecranConnexion() {
     <ol><li>Ouvre Pointage sur ton téléphone</li><li>Réglages, puis <b>Scanner le code du nœud</b></li><li>Confirme sur le téléphone</li></ol>
     <small>Réservé aux responsables. Rien n'est enregistré dans ce navigateur, à part un cookie de session de 12 h.</small>
     ${c.erreur ? `<p class="erreur">${esc(c.erreur)}</p>` : ""}</div>
-    <div class="qr">${c.qr || ""}</div></div></div>`;
+    <div class="qr">${c.enPause ? `<button class="btn2" data-act="nouveau-code">Afficher un code</button>` : c.qr || ""}</div></div></div>`;
 }
 
 const rail = () => `<nav class="rail">${[["chantiers", "Chantiers", P.chat], ["heures", "Heures", P.heures], ["equipe", "Équipe", P.equipe]]
@@ -378,6 +387,7 @@ app.addEventListener("click", async (ev) => {
   if (!(b = q("[data-act]"))) return;
   const a = b.dataset.act;
   if (a === "retour") { st.ouvert = false; rendre(); }
+  if (a === "nouveau-code") { connexion = null; codesAffiches = 0; attendreScan(); }
   if (a === "fermer") { st.sel = null; rendre(); }
   if (a === "voirfil") { st = { ...st, vue: "chantiers", canal: b.dataset.c, sel: null, ouvert: true }; rendre(); }
   if (a === "deco") { await fetch("/api/console/deconnexion", { method: "POST" }).catch(() => {}); D = null; connexion = null; attendreScan(); rendre(); }

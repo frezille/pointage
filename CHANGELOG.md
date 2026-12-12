@@ -11,6 +11,10 @@
 - Nœud : un nœud vierge affiche « Rattacher ce nœud » avec un QR pendant les 10 minutes qui suivent son démarrage (ADR 0010). Routes `GET /api/console/rattachement` et `POST /api/rattacher` (même adoption que `POINTAGE_INVITATION`, qui reste possible). Tests Rust (fenêtre, origines acceptées, adoption du journal complet avec rôles et refus).
 - Appli Android : Paramètres, « Scanner le code du nœud » lit les deux QR (console et rattachement). Pour un nœud vierge : adresse affichée, confirmation, invitation « nœud » créée, journal complet envoyé, adresse du nœud réglée.
 
+### Corrigé
+- Appli Android : les photos reçues par la boîte (d'un autre appareil sans nœud) sont aussi déposées sur le nœud, et un nœud rattaché ou remplacé après coup reçoit toutes les photos que l'appareil possède (liste d'envoi tenue par nœud).
+- Console : l'attente du scan s'arrête quand l'onglet est caché, et après 5 codes expirés sans scan (bouton « Afficher un code ») ; plus de requête toutes les 2 s sans fin.
+
 ### Retiré
 - PWA de test (pointage depuis un navigateur), son calcul des heures en JavaScript et ses tests. Un `sw.js` minimal désinstalle l'ancien service worker.
 
