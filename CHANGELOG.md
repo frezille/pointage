@@ -7,6 +7,7 @@
 - Console : avant « Ouvrir », le téléphone montre le navigateur qui a demandé la connexion, l'âge de la demande et, si le proxy la transmet, son adresse (`GET /api/console/defi/{defi}`, amendement de l'ADR 0009).
 
 ### Sécurité (épinglage)
+- Dockerfile : images de base `rust:1-bookworm` et `debian:bookworm-slim` épinglées par empreinte.
 - CI : actions GitHub épinglées par empreinte de commit (checkout, gitleaks, rust-toolchain avec `toolchain: stable`, setup-node).
 ### Sécurité (durcissement du nœud et de la boîte)
 - Nœud et boîte : en-têtes de sécurité sur toutes les réponses (CSP stricte sans script ni style en ligne, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`). Les quatre styles en ligne de la console passent en classes CSS.
