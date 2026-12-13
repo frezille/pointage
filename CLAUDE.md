@@ -11,13 +11,15 @@ Pointage est une application libre de terrain pour les PME de maintenance : chaq
 Étape 0 (en cours) : le nœud d'entreprise et le pointage.
 
     core/         cœur Rust partagé (pointage-core) : format du journal, signatures, admission, SQLite
-    ffi/          pont UniFFI (pointage-ffi) : expose core/ à Kotlin
+    ffi/          pont UniFFI (pointage-ffi) : expose core/ à Kotlin (et à Swift)
     android/      appli Android (Kotlin, Compose) : rejoindre, chantiers, fil, saisie, semaine
     node/         nœud d'entreprise (Rust, axum) : sert l'API et la console web, s'appuie sur core/
     web/          console web du nœud (JS sans framework, sans build) : lecture et export, pour les responsables
     tests/        tests JS de la console (Node)
     deploiement/  fichiers génériques de déploiement (entrypoint, Caddy, systemd)
     docs/         décisions, backlog, état d'avancement
+
+Règle d'architecture (ADR 0017, décidée par l'utilisateur le 2026-12-13) : l'affichage est natif de chaque système (Compose sur Android, SwiftUI sur iOS), tout le reste passe dans le cœur Rust (journal, synchro, réseau, lecture des liens et des QR, état dérivé du journal). Le code natif ne garde que les écrans et ce que seul le système fournit : notifications, tâches de fond, caméra, photos, transport HTTP (le cœur décide quoi envoyer, le système porte la requête).
 
 Cible : application Android native et synchronisation pair à pair (Iroh, p2panda ou CRDT, NON VÉRIFIÉ, à trancher par prototype). Le nœud deviendra un pair parmi d'autres.
 
