@@ -258,6 +258,8 @@ pub enum ErreurBoite {
     AbonnementInvalide,
     /// Trop d'abonnements actifs pour cette boîte.
     TropDAbonnements,
+    /// Le fichier a été déposé puis purgé après sa durée de vie (ADR 0015).
+    FichierExpire,
     Interne,
 }
 
@@ -272,6 +274,7 @@ impl ErreurBoite {
             Self::TropDeBoites => "trop de boîtes sur ce serveur",
             Self::AbonnementInvalide => "abonnement invalide",
             Self::TropDAbonnements => "trop d'abonnements",
+            Self::FichierExpire => "fichier expiré",
             Self::Interne => "erreur interne",
         }
     }
@@ -310,6 +313,19 @@ pub struct Boite {
     boites_max: i64,
 }
 
+/// Totaux de la boîte pour les métriques, tous serveurs confondus.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct Statistiques {
+    pub octets_enveloppes: i64,
+    pub octets_fichiers: i64,
+    pub fichiers: i64,
+    pub fichiers_expires: i64,
+    pub boites: i64,
+    pub boites_pres_du_quota: i64,
+    pub abonnements_actifs: i64,
+    pub octets_base: i64,
+}
+
 /// Plafond par défaut de la base des boîtes : 1 Gio.
 pub const PLAFOND_DEFAUT: u64 = 1024 * 1024 * 1024;
 /// Quota par défaut d'une boîte : le plafond entier (une seule équipe).
@@ -338,8 +354,6 @@ impl Boite {
                PRIMARY KEY (boite, nom));
              CREATE TRIGGER IF NOT EXISTS fichiers_pas_de_modif BEFORE UPDATE ON fichiers
                BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
-             CREATE TRIGGER IF NOT EXISTS fichiers_pas_de_suppr BEFORE DELETE ON fichiers
-               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
              CREATE INDEX IF NOT EXISTS enveloppes_boite ON enveloppes (boite, rang);
              CREATE TRIGGER IF NOT EXISTS boites_pas_de_modif BEFORE UPDATE ON boites
                BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
@@ -367,11 +381,90 @@ impl Boite {
                BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;",
         )
         .map_err(|e| e.to_string())?;
+        Self::migrer_memoire_courte(&db).map_err(|e| e.to_string())?;
         Ok(Self {
             db: Mutex::new(db),
             plafond: PLAFOND_DEFAUT,
             quota: QUOTA_DEFAUT,
             boites_max: BOITES_MAX_DEFAUT,
+        })
+    }
+
+    /// ADR 0015 : les fichiers expirent. Date de dépôt (celle de la migration
+    /// pour les fichiers déjà là, pour que rien n'expire avant N jours), purge
+    /// permise, et noms des fichiers purgés gardés pour répondre « expiré ».
+    fn migrer_memoire_courte(db: &Connection) -> rusqlite::Result<()> {
+        let a_la_colonne: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('fichiers') WHERE name='depose_le')",
+            [],
+            |r| r.get(0),
+        )?;
+        if !a_la_colonne {
+            // Une valeur par défaut d'ALTER TABLE doit être une constante : on l'écrit dans la requête.
+            db.execute_batch(&format!(
+                "ALTER TABLE fichiers ADD COLUMN depose_le INTEGER NOT NULL DEFAULT {}",
+                crate::journal::now_ms()
+            ))?;
+        }
+        db.execute_batch(
+            "DROP TRIGGER IF EXISTS fichiers_pas_de_suppr;
+             CREATE INDEX IF NOT EXISTS fichiers_depose_le ON fichiers (depose_le);
+             CREATE TABLE IF NOT EXISTS fichiers_expires (
+               boite TEXT NOT NULL, nom TEXT NOT NULL, expire_le INTEGER NOT NULL,
+               PRIMARY KEY (boite, nom));
+             CREATE TRIGGER IF NOT EXISTS expires_pas_de_modif BEFORE UPDATE ON fichiers_expires
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
+             CREATE TRIGGER IF NOT EXISTS expires_pas_de_suppr BEFORE DELETE ON fichiers_expires
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;",
+        )
+    }
+
+    /// Supprime les fichiers déposés avant `avant_ms` et retient leurs noms ;
+    /// renvoie le nombre de fichiers purgés. Les enveloppes ne sont jamais touchées.
+    pub fn purger_fichiers(&self, avant_ms: i64) -> Result<usize, ErreurBoite> {
+        let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        db.execute_batch("BEGIN IMMEDIATE")?;
+        let r = (|| {
+            db.execute(
+                "INSERT OR IGNORE INTO fichiers_expires (boite, nom, expire_le)
+                 SELECT boite, nom, ?2 FROM fichiers WHERE depose_le < ?1",
+                params![avant_ms, crate::journal::now_ms()],
+            )?;
+            Ok(db.execute("DELETE FROM fichiers WHERE depose_le < ?1", [avant_ms])?)
+        })();
+        db.execute_batch(if r.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
+        r
+    }
+
+    /// Agrégats sur tout le serveur, pour les métriques (ADR 0015) : jamais
+    /// rien par boîte, seulement des totaux.
+    pub fn statistiques(&self) -> Result<Statistiques, ErreurBoite> {
+        let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
+        let somme =
+            |sql: &str| -> Result<i64, ErreurBoite> { Ok(db.query_row(sql, [], |r| r.get(0))?) };
+        // Une boîte est « près du quota » au-delà de 80 % ; on ne compte que leur nombre.
+        let pres_du_quota = db.query_row(
+            "SELECT COUNT(*) FROM (SELECT boite, SUM(t) AS total FROM (
+               SELECT boite, LENGTH(donnees) AS t FROM enveloppes
+               UNION ALL SELECT boite, LENGTH(donnees) FROM fichiers) GROUP BY boite)
+             WHERE total * 5 > ?1 * 4",
+            [self.quota as i64],
+            |r| r.get(0),
+        )?;
+        Ok(Statistiques {
+            octets_enveloppes: somme("SELECT COALESCE(SUM(LENGTH(donnees)), 0) FROM enveloppes")?,
+            octets_fichiers: somme("SELECT COALESCE(SUM(LENGTH(donnees)), 0) FROM fichiers")?,
+            fichiers: somme("SELECT COUNT(*) FROM fichiers")?,
+            fichiers_expires: somme("SELECT COUNT(*) FROM fichiers_expires")?,
+            boites: somme("SELECT COUNT(*) FROM boites")?,
+            boites_pres_du_quota: pres_du_quota,
+            abonnements_actifs: somme(
+                "SELECT COUNT(*) FROM abonnements a
+                 WHERE a.rang = (SELECT MAX(rang) FROM abonnements b
+                                 WHERE b.boite = a.boite AND b.endpoint = a.endpoint)
+                   AND NOT EXISTS (SELECT 1 FROM abonnements_retires r WHERE r.abonnement = a.rang)",
+            )?,
+            octets_base: Self::taille(&db)? as i64,
         })
     }
 
@@ -507,8 +600,8 @@ impl Boite {
                 return Err(ErreurBoite::Pleine);
             }
             db.execute(
-                "INSERT INTO fichiers (boite, nom, donnees) VALUES (?1, ?2, ?3)",
-                params![id, nom, octets],
+                "INSERT INTO fichiers (boite, nom, donnees, depose_le) VALUES (?1, ?2, ?3, ?4)",
+                params![id, nom, octets, crate::journal::now_ms()],
             )?;
             Ok(())
         })();
@@ -516,7 +609,8 @@ impl Boite {
         r
     }
 
-    /// Fichier chiffré de la boîte, ou None s'il n'est pas (encore) déposé.
+    /// Fichier chiffré de la boîte, None s'il n'est pas (encore) déposé,
+    /// `FichierExpire` s'il a été purgé (et pas redéposé depuis).
     pub fn lire_fichier(
         &self,
         id: &str,
@@ -530,13 +624,25 @@ impl Boite {
         if !Self::controler(&db, id, jeton, false)? {
             return Ok(None);
         }
-        Ok(db
+        let donnees: Option<Vec<u8>> = db
             .query_row(
                 "SELECT donnees FROM fichiers WHERE boite=?1 AND nom=?2",
                 params![id, nom],
                 |r| r.get(0),
             )
-            .optional()?)
+            .optional()?;
+        if donnees.is_some() {
+            return Ok(donnees);
+        }
+        let expire: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM fichiers_expires WHERE boite=?1 AND nom=?2)",
+            params![id, nom],
+            |r| r.get(0),
+        )?;
+        if expire {
+            return Err(ErreurBoite::FichierExpire);
+        }
+        Ok(None)
     }
 
     /// Abonnements actifs : le plus récent de chaque endpoint, s'il n'a pas été retiré.
@@ -856,6 +962,95 @@ mod tests {
             depot(2, 100).is_ok(),
             "une boîte existante n'est pas freinée"
         );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn fichiers_purges_apres_leur_duree_puis_expires_et_redeposables() {
+        let (b, d) = boite_temp();
+        let k = cle(1);
+        let (id, jeton) = (id_boite(&k), jeton_boite(&k));
+        let h = crate::journal::sha256_hex(b"photo");
+        let (nom, env) = (
+            nom_fichier(&k, &h),
+            sceller_fichier(&k, 0, &id, &h, b"photo").unwrap(),
+        );
+        let e = sceller(&k, 0, &id, "a", "b").unwrap();
+        b.deposer(&id, &jeton, &e).unwrap();
+        b.deposer_fichier(&id, &jeton, &nom, &env).unwrap();
+        // Rien n'est assez vieux : la purge ne touche rien.
+        assert_eq!(b.purger_fichiers(0).unwrap(), 0);
+        assert_eq!(
+            b.lire_fichier(&id, &jeton, &nom).unwrap(),
+            Some(env.clone())
+        );
+        // Tout ce qui précède « demain » est purgé ; les enveloppes restent.
+        let demain = crate::journal::now_ms() + 86_400_000;
+        assert_eq!(b.purger_fichiers(demain).unwrap(), 1);
+        assert_eq!(
+            b.lire_fichier(&id, &jeton, &nom),
+            Err(ErreurBoite::FichierExpire)
+        );
+        assert_eq!(b.lire(&id, &jeton, 0).unwrap().len(), 1);
+        let s = b.statistiques().unwrap();
+        assert_eq!(
+            (s.fichiers, s.fichiers_expires, s.octets_fichiers),
+            (0, 1, 0)
+        );
+        // Un fichier jamais déposé reste « absent », pas « expiré ».
+        let autre = nom_fichier(&k, &crate::journal::sha256_hex(b"autre"));
+        assert_eq!(b.lire_fichier(&id, &jeton, &autre), Ok(None));
+        // Redéposé, il redevient lisible ; la purge suivante le reprend.
+        b.deposer_fichier(&id, &jeton, &nom, &env).unwrap();
+        assert_eq!(b.lire_fichier(&id, &jeton, &nom).unwrap(), Some(env));
+        assert_eq!(b.purger_fichiers(demain).unwrap(), 1);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn migration_date_les_anciens_fichiers_du_jour_de_la_migration() {
+        let d =
+            std::env::temp_dir().join(format!("pointage-boite-{}", hex::encode(aleatoire::<6>())));
+        std::fs::create_dir_all(&d).unwrap();
+        let chemin = d.join("boite.sqlite");
+        // Schéma d'avant l'ADR 0015 : pas de date de dépôt, suppression interdite.
+        let db = Connection::open(&chemin).unwrap();
+        db.execute_batch(
+            "CREATE TABLE fichiers (boite TEXT NOT NULL, nom TEXT NOT NULL, donnees BLOB NOT NULL,
+               PRIMARY KEY (boite, nom));
+             CREATE TRIGGER fichiers_pas_de_suppr BEFORE DELETE ON fichiers
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
+             INSERT INTO fichiers VALUES ('b', 'n', x'00');",
+        )
+        .unwrap();
+        drop(db);
+        let avant = crate::journal::now_ms();
+        let b = Boite::ouvrir(&chemin).unwrap();
+        assert_eq!(
+            b.purger_fichiers(avant).unwrap(),
+            0,
+            "rien n'expire avant N jours"
+        );
+        assert_eq!(b.purger_fichiers(crate::journal::now_ms() + 1).unwrap(), 1);
+        assert!(Boite::ouvrir(&chemin).is_ok(), "la migration est rejouable");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn statistiques_agregees() {
+        let (b, d) = boite_temp();
+        let b = b.avec_quota(1000);
+        let e = sceller(&cle(1), 0, &id_boite(&cle(1)), &"x".repeat(850), "b").unwrap();
+        b.deposer(&id_boite(&cle(1)), &jeton_boite(&cle(1)), &e)
+            .unwrap();
+        let petit = sceller(&cle(2), 0, &id_boite(&cle(2)), "a", "b").unwrap();
+        b.deposer(&id_boite(&cle(2)), &jeton_boite(&cle(2)), &petit)
+            .unwrap();
+        let s = b.statistiques().unwrap();
+        assert_eq!(s.boites, 2);
+        assert_eq!(s.boites_pres_du_quota, 1);
+        assert_eq!(s.octets_enveloppes, (e.len() + petit.len()) as i64);
+        assert!(s.octets_base > 0);
         std::fs::remove_dir_all(d).unwrap();
     }
 

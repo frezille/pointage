@@ -3,6 +3,7 @@
 //! Elle ne vérifie aucune signature (elle ne voit pas le contenu) : ce sont
 //! les téléphones qui vérifient à la réception.
 
+use crate::metriques::METRIQUES;
 use crate::reveil::{Reveil, abonnement_valide};
 use axum::{
     Json, Router,
@@ -16,6 +17,35 @@ use pointage_core::boite::{Abonnement, Boite, ENVELOPPE_MAX, ErreurBoite, en_hex
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+/// Durée de vie par défaut des fichiers de la boîte, en jours (ADR 0015).
+pub const FICHIERS_JOURS_DEFAUT: u64 = 30;
+
+/// Purge les fichiers plus vieux que `jours`, au démarrage puis toutes les heures.
+pub async fn purger_regulierement(boite: Arc<Boite>, jours: u64) {
+    let duree_ms = (jours * 86_400_000) as i64;
+    let mut h = tokio::time::interval(std::time::Duration::from_secs(3600));
+    loop {
+        h.tick().await;
+        let b = Arc::clone(&boite);
+        let avant = pointage_core::journal::now_ms() - duree_ms;
+        match tokio::task::spawn_blocking(move || b.purger_fichiers(avant)).await {
+            Ok(Ok(n)) => {
+                METRIQUES
+                    .fichiers_purges
+                    .fetch_add(n as u64, Ordering::Relaxed);
+                METRIQUES
+                    .derniere_purge_ms
+                    .store(pointage_core::journal::now_ms(), Ordering::Relaxed);
+                if n > 0 {
+                    crate::log(format_args!("boîte : {n} fichier(s) expiré(s) purgé(s)"));
+                }
+            }
+            _ => crate::log(format_args!("boîte : purge des fichiers en échec")),
+        }
+    }
+}
 
 /// Attente longue : au plus ce temps, puis le téléphone repose la question.
 const DELAI_ATTENTE: std::time::Duration = std::time::Duration::from_secs(50);
@@ -49,6 +79,7 @@ impl Attentes {
             .entry(id.to_string())
             .or_insert_with(|| (Arc::new(tokio::sync::Notify::new()), 0));
         v.1 += 1;
+        METRIQUES.attentes_en_cours.fetch_add(1, Ordering::Relaxed);
         Some(Place {
             attentes: self,
             id: id.to_string(),
@@ -72,6 +103,7 @@ struct Place<'a> {
 
 impl Drop for Place<'_> {
     fn drop(&mut self) {
+        METRIQUES.attentes_en_cours.fetch_sub(1, Ordering::Relaxed);
         let mut s = self.attentes.salles();
         if let Some(v) = s.get_mut(&self.id) {
             v.1 -= 1;
@@ -102,6 +134,7 @@ impl From<ErreurBoite> for Erreur {
             ErreurBoite::TropDAbonnements => StatusCode::TOO_MANY_REQUESTS,
             ErreurBoite::JetonRefuse => StatusCode::UNAUTHORIZED,
             ErreurBoite::Pleine | ErreurBoite::TropDeBoites => StatusCode::INSUFFICIENT_STORAGE,
+            ErreurBoite::FichierExpire => StatusCode::GONE,
             ErreurBoite::Interne => StatusCode::INTERNAL_SERVER_ERROR,
         };
         Erreur(code, e.message())
@@ -194,6 +227,7 @@ async fn deposer_fichier(
 }
 
 /// 404 tant que le fichier n'est pas déposé : le téléphone réessaiera.
+/// 410 s'il a été purgé (ADR 0015) : le téléphone le demandera ailleurs.
 async fn lire_fichier(
     State(e): State<Etat>,
     Path((id, nom)): Path<(String, String)>,
@@ -414,6 +448,37 @@ mod tests {
         let (c, v) = attente.await.unwrap();
         assert_eq!((c, v["rang"].as_i64()), (200, Some(rang)));
         assert!(debut.elapsed() < std::time::Duration::from_secs(5));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[tokio::test]
+    async fn fichier_purge_repond_410_et_les_metriques_ne_voient_que_le_modele() {
+        let (app, d, boite) = app_complete().await;
+        let routes = routes(Arc::clone(&boite), reveil_de_test())
+            .layer(axum::middleware::from_fn(crate::metriques::mesurer));
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mesuree = l.local_addr().unwrap().to_string();
+        tokio::spawn(async move { axum::serve(l, routes).await.unwrap() });
+        let cle = [9u8; 32];
+        let (id, jt) = (id_boite(&cle), jeton_boite(&cle));
+        let hash = pointage_core::journal::sha256_hex(b"photo");
+        let uri = format!("/boite/{id}/fichiers/{}", nom_fichier(&cle, &hash));
+        let env = sceller_fichier(&cle, 0, &id, &hash, b"photo").unwrap();
+        assert_eq!(appel(&app, "PUT", &uri, &jt, &env).await.0, 200);
+        boite
+            .purger_fichiers(pointage_core::journal::now_ms() + 1)
+            .unwrap();
+        assert_eq!(
+            appel(&app, "GET", &uri, &jt, b"").await,
+            (410, json!({"erreur": "fichier expiré"}))
+        );
+        assert_eq!(appel(&mesuree, "GET", &uri, &jt, b"").await.0, 410);
+        let t = crate::metriques::METRIQUES.rendre("");
+        assert!(t.contains("route=\"GET /boite/{id}/fichiers/{nom}\",statut=\"4xx\""));
+        assert!(
+            !t.contains(&id),
+            "jamais d'identifiant de boîte dans les métriques"
+        );
         std::fs::remove_dir_all(d).unwrap();
     }
 

@@ -24,6 +24,7 @@ mod boite;
 mod console;
 mod console_api;
 mod limite;
+mod metriques;
 mod rejeu;
 mod reveil;
 
@@ -155,7 +156,11 @@ async fn main() {
                 .layer(middleware::from_fn(entetes_securite))
                 .layer(middleware::from_fn(limite::limiter))
                 .layer(middleware::from_fn(journaliser))
+                .layer(middleware::from_fn(metriques::mesurer))
                 .with_state(etat);
+            if let Some(a) = adresse_metriques() {
+                tokio::spawn(metriques::servir(a, Arc::new(String::new)));
+            }
             let l = tokio::net::TcpListener::bind(&adresse).await.expect("bind");
             log(format_args!("nœud en écoute sur http://{adresse}"));
             axum::serve(l, app).await.unwrap();
@@ -171,6 +176,15 @@ async fn main() {
             std::process::exit(2);
         }
     }
+}
+
+/// POINTAGE_METRIQUES_ADRESSE : où servir /metrics (désactivé si vide). À garder
+/// hors du tunnel public : réseau interne Docker ou 127.0.0.1 de l'hôte.
+fn adresse_metriques() -> Option<String> {
+    std::env::var("POINTAGE_METRIQUES_ADRESSE")
+        .ok()
+        .map(|v| v.trim().to_string())
+        .filter(|v| !v.is_empty())
 }
 
 /// Entier positif lu dans une variable d'environnement, si elle est renseignée.
@@ -190,11 +204,19 @@ async fn servir_boite(donnees: &std::path::Path, adresse: Option<String>) {
     let quota = env_nombre("POINTAGE_BOITE_QUOTA_MO").map_or(plafond, |mo| mo * 1024 * 1024);
     let boites_max = env_nombre("POINTAGE_BOITE_MAX")
         .map_or(pointage_core::boite::BOITES_MAX_DEFAUT, |n| n as i64);
-    let b = pointage_core::boite::Boite::ouvrir(&donnees.join("boite.sqlite"))
-        .expect("ouverture de la boîte")
-        .avec_plafond(plafond)
-        .avec_quota(quota)
-        .avec_boites_max(boites_max);
+    let b = Arc::new(
+        pointage_core::boite::Boite::ouvrir(&donnees.join("boite.sqlite"))
+            .expect("ouverture de la boîte")
+            .avec_plafond(plafond)
+            .avec_quota(quota)
+            .avec_boites_max(boites_max),
+    );
+    // POINTAGE_BOITE_FICHIERS_JOURS : durée de vie des fichiers (30 jours par
+    // défaut, 0 = jamais), ADR 0015.
+    let jours = env_nombre("POINTAGE_BOITE_FICHIERS_JOURS").unwrap_or(boite::FICHIERS_JOURS_DEFAUT);
+    if jours > 0 {
+        tokio::spawn(boite::purger_regulierement(Arc::clone(&b), jours));
+    }
     // Clé VAPID créée au premier démarrage ; POINTAGE_VAPID_SUB : contact du
     // serveur, transmis au distributeur de notifications.
     let cle = reveil::charger_cle(donnees).expect("clé VAPID");
@@ -203,10 +225,20 @@ async fn servir_boite(donnees: &std::path::Path, adresse: Option<String>) {
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| "mailto:admin@exemple.fr".into());
     let reveil = std::sync::Arc::new(reveil::Reveil::nouveau(cle, sub));
-    let app = boite::routes(std::sync::Arc::new(b), reveil)
+    let app = boite::routes(Arc::clone(&b), reveil)
         .layer(middleware::from_fn(entetes_securite))
         .layer(middleware::from_fn(limite::limiter))
-        .layer(middleware::from_fn(journaliser));
+        .layer(middleware::from_fn(journaliser))
+        .layer(middleware::from_fn(metriques::mesurer));
+    if let Some(a) = adresse_metriques() {
+        let b = Arc::clone(&b);
+        let totaux = move || {
+            b.statistiques()
+                .map(|s| metriques::rendre_boite(&s))
+                .unwrap_or_default()
+        };
+        tokio::spawn(metriques::servir(a, Arc::new(totaux)));
+    }
     let l = tokio::net::TcpListener::bind(&adresse).await.expect("bind");
     log(format_args!(
         "boîte aux lettres en écoute sur http://{adresse}, plafond {} Mo, {} Mo et {boites_max} boîtes au plus",

@@ -130,13 +130,20 @@ class Boite(adresse: String, private val id: String, private val jeton: String) 
         r.put("/boite/$id/fichiers/$nom", enveloppe, entetes)
     }
 
-    /** Enveloppe du fichier, ou null tant qu'il n'est pas déposé (404). */
+    /** Enveloppe du fichier, ou null tant qu'il n'est pas déposé (404). Purgé par la boîte (410) : [FichierExpire]. */
     fun lireFichier(nom: String): ByteArray? = try {
         r.getOctets("/boite/$id/fichiers/$nom", entetes)
     } catch (e: IOException) {
-        if (e.message?.startsWith("Nœud : erreur 404") == true) null else throw e
+        when {
+            e.message?.startsWith("Nœud : erreur 404") == true -> null
+            e.message?.startsWith("Nœud : erreur 410") == true -> throw FichierExpire()
+            else -> throw e
+        }
     }
 }
+
+/** La boîte a purgé ce fichier après sa durée de vie (ADR 0015) : inutile de le lui redemander. */
+class FichierExpire : IOException("fichier expiré dans la boîte")
 
 /** QR affiché par la console du nœud : pointage-console:1:<début de la clé du nœud>:<défi>. */
 data class DefiConsole(val debutCle: String, val defi: String)

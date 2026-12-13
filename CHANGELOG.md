@@ -2,6 +2,11 @@
 
 ## Non publié
 
+### Boîte à mémoire courte et métriques (ADR 0015)
+- Boîte : les photos expirent après `POINTAGE_BOITE_FICHIERS_JOURS` jours (30 par défaut, 0 = jamais), purge toutes les heures ; une photo purgée répond 410. Les messages et pointages ne sont jamais purgés. Les photos déjà déposées comptent à partir de la mise à jour.
+- Appli : une photo expirée dans la boîte n'y est plus redemandée ; elle reste attendue du nœud. À déployer avec la boîte (l'ancienne appli prend le 410 pour une erreur de synchro).
+- Nœud et boîte : métriques Prometheus `GET /metrics` sur `POINTAGE_METRIQUES_ADRESSE` (désactivées par défaut), sans dépendance. Seulement des totaux, jamais par boîte, adresse ni endpoint.
+
 ### Sécurité (rattachement et console)
 - Nœud vierge : code de 6 caractères écrit dans ses logs au démarrage, demandé par sa page avant le QR, porté par le QR (version 2, `pointage-noeud:2:<code>:<origine>`) et vérifié par `POST /api/rattacher`. Cinq codes faux ferment la fenêtre (amendement de l'ADR 0010). L'appli refuse les QR de version 1.
 - Console : avant « Ouvrir », le téléphone montre le navigateur qui a demandé la connexion, l'âge de la demande et, si le proxy la transmet, son adresse (`GET /api/console/defi/{defi}`, amendement de l'ADR 0009).

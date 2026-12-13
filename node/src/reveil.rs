@@ -7,6 +7,7 @@ use pointage_core::boite::{Abonnement, Boite};
 use std::collections::{HashMap, HashSet};
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::path::Path;
+use std::sync::atomic::Ordering::Relaxed;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use web_push_native::jwt_simple::algorithms::{ECDSAP256PublicKeyLike, ES256KeyPair};
@@ -270,6 +271,9 @@ impl Reveil {
             // Un endpoint, une clé ou un envoi en échec n'empêche pas les autres.
             match self.envoyer(&agent, &a) {
                 Ok(404) | Ok(410) => {
+                    crate::metriques::METRIQUES
+                        .reveils_retires
+                        .fetch_add(1, Relaxed);
                     let _ = boite.retirer_abonnement(a.rang);
                     crate::log(format_args!(
                         "réveil {} : abonnement retiré",
@@ -277,13 +281,23 @@ impl Reveil {
                     ));
                 }
                 Ok(statut) if !(200..300).contains(&statut) => {
+                    crate::metriques::METRIQUES
+                        .reveils_echecs
+                        .fetch_add(1, Relaxed);
                     crate::log(format_args!(
                         "réveil {} : statut {statut}",
                         hote_de(&a.endpoint)
                     ));
                 }
-                Ok(_) => {}
-                Err(()) => crate::log(format_args!("réveil {} : échec", hote_de(&a.endpoint))),
+                Ok(_) => {
+                    crate::metriques::METRIQUES.reveils_ok.fetch_add(1, Relaxed);
+                }
+                Err(()) => {
+                    crate::metriques::METRIQUES
+                        .reveils_echecs
+                        .fetch_add(1, Relaxed);
+                    crate::log(format_args!("réveil {} : échec", hote_de(&a.endpoint)))
+                }
             }
         }
     }

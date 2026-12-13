@@ -12,6 +12,8 @@ services:
       POINTAGE_INVITATION: ${POINTAGE_INVITATION:-}
       # En-tête où le proxy ou le tunnel met l'adresse du client (limite de débit par adresse).
       POINTAGE_ENTETE_IP: ${POINTAGE_ENTETE_IP:-}
+      # Métriques Prometheus sur le réseau interne (vide = désactivées).
+      POINTAGE_METRIQUES_ADRESSE: ${POINTAGE_METRIQUES_ADRESSE:-}
     volumes:
       - pointage-donnees:/donnees   # journal + clé du nœud : à sauvegarder
     ports:

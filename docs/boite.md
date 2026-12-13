@@ -18,11 +18,21 @@ Référence de l'ADR 0006. La boîte relaie des enveloppes qu'elle ne peut pas l
 - `GET /boite/{id}?depuis=N` : `{"enveloppes":[{"rang":N,"enveloppe":"<hex>"}]}`, 500 au plus (et environ 8 Mo) par réponse, par rang croissant. Une boîte inconnue donne une liste vide.
 - `GET /boite/{id}/attendre?depuis=N` (jeton requis) : `{"rang": N}`. Si le dernier rang de la boîte dépasse `depuis`, réponse immédiate ; sinon la requête reste ouverte jusqu'au prochain dépôt dans cette boîte ou 50 s, puis rend le rang courant (inchangé si le délai est écoulé). Au plus 200 attentes simultanées au total (429 au-delà). État en mémoire par boîte (`Notify`), retiré quand plus personne n'attend. C'est le mode de notification par défaut de l'appli (service de premier plan) ; les réveils UnifiedPush ci-dessous sont une option.
 - `PUT /boite/{id}/fichiers/{nom}` : corps brut (enveloppe d'un fichier, 5 Mo + 1 Ko au plus), même jeton. Idempotent (un nom déjà présent n'est ni réécrit ni recompté). `{"ok":true}`.
-- `GET /boite/{id}/fichiers/{nom}` : l'enveloppe brute, ou 404 tant que le fichier n'est pas déposé (le téléphone réessaie plus tard).
+- `GET /boite/{id}/fichiers/{nom}` : l'enveloppe brute, 404 tant que le fichier n'est pas déposé (le téléphone réessaie plus tard), 410 s'il a été purgé (ADR 0015 : le téléphone ne le redemande plus à la boîte).
 - `nom` : 64 hexadécimaux minuscules, validés avant tout accès au stockage.
 - Erreurs : 400 (identifiant ou enveloppe invalide), 401 (jeton manquant ou refusé), 500. Message sobre `{"erreur":"..."}`.
 - `id` : 64 caractères hexadécimaux minuscules.
 - Stockage : `<donnees>/boite.sqlite` (tables `enveloppes` et `fichiers`, comptées ensemble dans le plafond POINTAGE_BOITE_MAX_MO, dans le quota de chaque boîte POINTAGE_BOITE_QUOTA_MO, refus 507 ; au-delà de POINTAGE_BOITE_MAX boîtes, un dépôt qui en créerait une nouvelle est refusé en 507, « trop de boîtes sur ce serveur »), en ajout seul (triggers contre UPDATE et DELETE). Ni journal, ni `noeud.cle`.
+
+## Durée de vie des fichiers (ADR 0015)
+
+- Les fichiers expirent POINTAGE_BOITE_FICHIERS_JOURS jours (30 par défaut, 0 = jamais) après leur dépôt (`fichiers.depose_le`). Purge au démarrage puis toutes les heures ; les noms purgés vont dans `fichiers_expires` (ajout seul). Un nouveau dépôt du même nom est accepté et repart pour N jours.
+- Les enveloppes d'événements ne sont jamais purgées. `fichiers` garde son trigger contre UPDATE ; seule la purge supprime.
+- Migration : une base d'avant l'ADR reçoit la colonne `depose_le` à la date de la migration.
+
+## Métriques (ADR 0015)
+
+`GET /metrics` (texte Prometheus) sur POINTAGE_METRIQUES_ADRESSE, désactivé par défaut, pour la boîte comme pour le nœud. Requêtes par modèle de route et classe de statut (2xx, 3xx, 4xx, 429, 507, 5xx), histogramme des durées (hors attentes longues), attentes en cours, réveils (ok, retiré, échec), purge (nombre, dernière date), mémoire et durée de fonctionnement ; pour la boîte, totaux d'octets (enveloppes, fichiers, base), nombre de fichiers, de fichiers expirés, de boîtes, de boîtes au-delà de 80 % du quota et d'abonnements actifs. Jamais d'identifiant de boîte, d'adresse IP ni d'endpoint.
 
 ## Réveils (UnifiedPush, option)
 

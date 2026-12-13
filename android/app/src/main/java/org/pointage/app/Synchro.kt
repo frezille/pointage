@@ -58,7 +58,10 @@ class Synchro(
         telechargerPhotosBoite(b)
     }
 
-    /** Dépose dans la boîte mes photos pas encore déposées (liste distincte de celle du nœud). */
+    /**
+     * Dépose dans la boîte mes photos pas encore déposées (liste distincte de celle du nœud).
+     * Même avec un nœud : un collègue qui a rejoint par lien ne connaît que la boîte (ADR 0015).
+     */
     private fun deposerPhotosBoite(b: Boite) {
         val deposees = prefs.getStringSet("photos_boite", emptySet())!!.toMutableSet()
         val moi = appareil.clePublique()
@@ -73,14 +76,24 @@ class Synchro(
         }
     }
 
-    /** Télécharge les photos référencées et absentes ; 404 ou fichier invalide : on réessaiera plus tard. */
+    /**
+     * Télécharge les photos référencées et absentes ; 404 ou fichier invalide : on réessaiera plus tard.
+     * Expirée dans la boîte (410) : retenue pour ne plus la lui demander ; le nœud reste une source.
+     */
     private fun telechargerPhotosBoite(b: Boite) {
         dossier.mkdirs()
+        val expirees = prefs.getStringSet("photos_expirees_boite", emptySet())!!.toMutableSet()
         for (e in photosAttendues()) {
             val hash = e.getJSONObject("corps").optString("fichier")
             val f = File(dossier, hash)
-            if (f.exists() || !Regex("[0-9a-f]{64}").matches(hash)) continue
-            val enveloppe = b.lireFichier(appareil.nomFichierBoite(hash)) ?: continue
+            if (f.exists() || hash in expirees || !Regex("[0-9a-f]{64}").matches(hash)) continue
+            val enveloppe = try {
+                b.lireFichier(appareil.nomFichierBoite(hash))
+            } catch (x: FichierExpire) {
+                expirees.add(hash)
+                prefs.edit().putStringSet("photos_expirees_boite", expirees).apply()
+                null
+            } ?: continue
             // L'ouverture vérifie le chiffrement et le SHA-256 du clair.
             val octets = runCatching { appareil.recevoirFichierBoite(hash, enveloppe) }.getOrNull() ?: continue
             val tmp = File(dossier, "$hash.tmp")
