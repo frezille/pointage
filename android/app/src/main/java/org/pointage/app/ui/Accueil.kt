@@ -27,7 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import org.pointage.app.Etat
-import org.pointage.app.lireInvitation
+import uniffi.pointage_ffi.lireInvitation
 
 /** Premier écran : créer l'entreprise sur cet appareil, ou rejoindre celle d'un nœud. */
 @Composable

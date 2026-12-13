@@ -2,6 +2,12 @@
 
 ## Non publié
 
+### Synchro dans le cœur Rust (ADR 0017)
+- Règle d'architecture : l'affichage est natif de chaque système, tout le reste passe dans le cœur Rust, pour préparer une appli iOS sans réécrire la logique.
+- La synchro (nœud, boîte, photos, maillons), l'adhésion par lien, la console du nœud, le rattachement par QR et la lecture des liens et des QR quittent le Kotlin pour `pointage-core` (modules `synchro` et `liens`). Android ne fournit plus que le transport HTTP (`TransportAndroid`), les tâches de fond et l'affichage.
+- Les réglages de synchro (adresses, rangs lus, photos déposées ou expirées) passent des préférences Android à la base de l'appareil ; ils sont repris une fois, automatiquement, à la mise à jour.
+- Messages d'erreur du nœud et de la boîte lisibles partout (champ « erreur » de la réponse).
+
 ### Boîte à mémoire courte et métriques (ADR 0015)
 - Boîte : les photos expirent après `POINTAGE_BOITE_FICHIERS_JOURS` jours (30 par défaut, 0 = jamais), purge toutes les heures ; une photo purgée répond 410. Les messages et pointages ne sont jamais purgés. Les photos déjà déposées comptent à partir de la mise à jour.
 - Appli : une photo expirée dans la boîte n'y est plus redemandée ; elle reste attendue du nœud. À déployer avec la boîte (l'ancienne appli prend le 410 pour une erreur de synchro).
