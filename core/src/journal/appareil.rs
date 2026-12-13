@@ -376,13 +376,17 @@ impl Journal {
         // L'horodatage est donc strictement croissant.
         static DERNIER: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
         let maintenant = now_ms();
-        let t = DERNIER
-            .fetch_update(
-                std::sync::atomic::Ordering::SeqCst,
-                std::sync::atomic::Ordering::SeqCst,
-                |d| Some(maintenant.max(d + 1)),
-            )
-            .map_or(maintenant, |d| maintenant.max(d + 1));
+        // Boucle de comparaison-échange plutôt que fetch_update, déprécié par les
+        // versions récentes de Rust et pas encore remplacé dans les plus anciennes.
+        let ordre = std::sync::atomic::Ordering::SeqCst;
+        let mut d = DERNIER.load(ordre);
+        let t = loop {
+            let t = maintenant.max(d + 1);
+            match DERNIER.compare_exchange_weak(d, t, ordre, ordre) {
+                Ok(_) => break t,
+                Err(actuel) => d = actuel,
+            }
+        };
         let sig = hex::encode(self.cle.sign(format!("{quoi} {t}").as_bytes()).to_bytes());
         format!("{}.{t}.{sig}", self.cle_publique())
     }

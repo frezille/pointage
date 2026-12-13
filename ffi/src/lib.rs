@@ -1,10 +1,13 @@
-//! Interface du cœur pour l'appli Android (ADR 0004). Le HTTP reste côté
-//! Kotlin ; ici : identité de l'appareil, journal local, signatures, calculs.
+//! Interface du cœur pour les applis (ADR 0004, 0017) : identité de l'appareil,
+//! journal local, signatures, calculs, et dans `reseau` la synchro et les autres
+//! échanges réseau. Le système ne fournit que le transport HTTP.
 //! Les événements passent en JSON (org.json est fourni par Android).
+
+mod reseau;
 
 use pointage_core::boite;
 use pointage_core::heures;
-use pointage_core::journal::{self, Journal};
+use pointage_core::journal::Journal;
 use std::sync::{Arc, Mutex};
 
 uniffi::setup_scaffolding!();
@@ -18,6 +21,13 @@ impl std::fmt::Display for ErreurPointage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let ErreurPointage::Refus { detail } = self;
         f.write_str(detail)
+    }
+}
+
+/// Une exception imprévue levée par le code natif (transport) devient un refus lisible.
+impl From<uniffi::UnexpectedUniFFICallbackError> for ErreurPointage {
+    fn from(e: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        ErreurPointage::Refus { detail: e.reason }
     }
 }
 
@@ -41,21 +51,6 @@ pub struct Envoi {
 pub struct Enveloppe {
     pub hash: String,
     pub octets: Vec<u8>,
-}
-
-/// Un fichier scellé pour la boîte : son nom dans la boîte et son enveloppe.
-#[derive(uniffi::Record)]
-pub struct FichierBoite {
-    pub nom: String,
-    pub enveloppe: Vec<u8>,
-}
-
-/// Bilan d'une lecture de boîte : enveloppes nouvelles, déjà connues, refusées.
-#[derive(uniffi::Record)]
-pub struct Reception {
-    pub nouvelles: u32,
-    pub connues: u32,
-    pub refusees: u32,
 }
 
 #[derive(uniffi::Record)]
@@ -126,6 +121,10 @@ impl From<heures::Journee> for Journee {
 #[derive(uniffi::Object)]
 pub struct Appareil {
     j: Mutex<Journal>,
+    /// Porte les requêtes que le cœur construit (ADR 0017).
+    transport: Arc<dyn reseau::Transport>,
+    /// Une seule synchro à la fois par appareil ouvert.
+    synchro: Mutex<()>,
 }
 
 impl Appareil {
@@ -143,9 +142,17 @@ impl Appareil {
 impl Appareil {
     /// Ouvre (ou crée) le journal et la clé de l'appareil dans `dossier`.
     #[uniffi::constructor]
-    pub fn ouvrir(dossier: String) -> R<Arc<Self>> {
-        let j = Journal::ouvrir(std::path::Path::new(&dossier))?;
-        Ok(Arc::new(Self { j: Mutex::new(j) }))
+    pub fn ouvrir(dossier: String, transport: Arc<dyn reseau::Transport>) -> R<Arc<Self>> {
+        let mut j = Journal::ouvrir(std::path::Path::new(&dossier))?;
+        // Adhésion interrompue : la genèse attendue est gardée dans les réglages.
+        if let Some(id) = j.reglage(pointage_core::synchro::reglage::ENTREPRISE_ATTENDUE)? {
+            j.attendre_entreprise(&id)?;
+        }
+        Ok(Arc::new(Self {
+            j: Mutex::new(j),
+            transport,
+            synchro: Mutex::new(()),
+        }))
     }
 
     pub fn cle_publique(&self) -> String {
@@ -165,50 +172,15 @@ impl Appareil {
         Ok(self.j().id_entreprise()?)
     }
 
-    pub fn attendre_entreprise(&self, id: String) -> R<()> {
-        Ok(self.j().attendre_entreprise(&id)?)
-    }
-
     /// Mode autonome : crée l'entreprise sur cet appareil, qui en est le responsable.
     pub fn creer_entreprise(&self, entreprise: String, prenom: String) -> R<()> {
         self.j().creer_entreprise(&entreprise, &prenom)?;
         Ok(())
     }
 
-    pub fn preparer_adhesion(&self, code: String, nom: String) -> R<Envoi> {
-        let (charge, sig) = self.j().preparer_adhesion(&code, &nom)?;
-        Ok(Envoi { charge, sig })
-    }
-
-    pub fn recevoir(&self, lot: Vec<Envoi>) -> R<u32> {
-        let lot: Vec<(String, String)> = lot.into_iter().map(|e| (e.charge, e.sig)).collect();
-        Ok(self.j().recevoir(&lot)? as u32)
-    }
-
-    /// Lot JSON lu sur le nœud : événements entiers et maillons (ADR 0012).
-    pub fn recevoir_lot(&self, lot_json: String) -> R<u32> {
-        let lot: Vec<serde_json::Value> = serde_json::from_str(&lot_json)
-            .map_err(|_| ErreurPointage::from("lot illisible".to_string()))?;
-        Ok(self.j().recevoir_lot(&lot)? as u32)
-    }
-
     /// Chantiers clôturés dont des messages sont encore à charger.
     pub fn canaux_en_attente(&self) -> R<Vec<String>> {
         Ok(self.j().canaux_en_attente()?)
-    }
-
-    pub fn confirmer(&self, hash: String) -> R<()> {
-        Ok(self.j().confirmer(&hash)?)
-    }
-
-    /// Tout le journal, pour rattacher un nœud vierge par QR (ADR 0010).
-    pub fn journal_complet(&self) -> R<Vec<Envoi>> {
-        Ok(self
-            .j()
-            .journal_complet()?
-            .into_iter()
-            .map(|(charge, sig)| Envoi { charge, sig })
-            .collect())
     }
 
     pub fn a_envoyer(&self) -> R<Vec<Envoi>> {
@@ -225,24 +197,9 @@ impl Appareil {
         Ok(self.j().envoyes()?)
     }
 
-    /// Clé de l'entreprise (32 octets), si cet appareil la connaît (ADR 0006).
-    pub fn cle_entreprise(&self) -> R<Option<Vec<u8>>> {
-        Ok(self.j().cle_entreprise()?)
-    }
-
-    /// Appareil qui rejoint : range la clé lue dans le lien d'invitation.
-    pub fn adopter_cle(&self, cle: Vec<u8>) -> R<()> {
-        Ok(self.j().adopter_cle(&cle)?)
-    }
-
     /// Identifiant de la boîte aux lettres de l'entreprise (vide sans clé).
     pub fn id_boite(&self) -> R<Option<String>> {
         Ok(self.j().cle_adresse()?.map(|c| boite::id_boite(&c)))
-    }
-
-    /// Jeton de dépôt et de lecture de la boîte (vide sans clé).
-    pub fn jeton_boite(&self) -> R<Option<String>> {
-        Ok(self.j().cle_adresse()?.map(|c| boite::jeton_boite(&c)))
     }
 
     /// Événements pas encore déposés, déjà chiffrés, dans l'ordre du journal.
@@ -255,58 +212,9 @@ impl Appareil {
             .collect())
     }
 
-    /// Scelle un fichier local (octets de clair, adressé par `hash`) pour la boîte.
-    pub fn fichier_pour_boite(&self, hash: String, octets: Vec<u8>) -> R<FichierBoite> {
-        let (nom, enveloppe) = self.j().fichier_pour_boite(&hash, &octets)?;
-        Ok(FichierBoite { nom, enveloppe })
-    }
-
-    /// Nom, dans la boîte, du fichier de ce hash (pour le télécharger).
-    pub fn nom_fichier_boite(&self, hash: String) -> R<String> {
-        Ok(self.j().nom_fichier_boite(&hash)?)
-    }
-
-    /// Ouvre un fichier reçu de la boîte ; erreur si le clair n'a pas ce hash.
-    pub fn recevoir_fichier_boite(&self, hash: String, enveloppe: Vec<u8>) -> R<Vec<u8>> {
-        Ok(self.j().recevoir_fichier_boite(&hash, &enveloppe)?)
-    }
-
-    pub fn marquer_depose(&self, hash: String) -> R<()> {
-        Ok(self.j().marquer_depose(&hash)?)
-    }
-
-    /// Ouvre des enveloppes lues dans la boîte et les admet une à une. Une
-    /// enveloppe connue ou refusée ne bloque pas les suivantes.
-    pub fn recevoir_enveloppes(&self, lot: Vec<Vec<u8>>) -> R<Reception> {
-        let mut j = self.j();
-        let mut r = Reception {
-            nouvelles: 0,
-            connues: 0,
-            refusees: 0,
-        };
-        for octets in lot {
-            match j.recevoir_enveloppe(&octets)? {
-                journal::Reception::Nouvelle => r.nouvelles += 1,
-                journal::Reception::Connue => r.connues += 1,
-                journal::Reception::Refusee => r.refusees += 1,
-            }
-        }
-        j.reessayer_en_attente()?;
-        Ok(r)
-    }
-
     /// Événements reçus de la boîte mais pas encore admissibles.
     pub fn en_attente(&self) -> R<u32> {
         Ok(self.j().en_attente()?)
-    }
-
-    /// Sans nœud : écrit l'adhésion de cet appareil une fois l'historique reçu.
-    pub fn adherer(&self, code: String, nom: String) -> R<()> {
-        Ok(self.j().adherer(&code, &nom)?)
-    }
-
-    pub fn entete_auth(&self, quoi: String) -> String {
-        self.j().entete_auth(&quoi)
     }
 
     /// Signe, vérifie avec les règles d'admission et ajoute. Renvoie le hash.
@@ -347,21 +255,6 @@ impl Appareil {
     /// Responsable : tire et remet la clé de l'époque suivante (ADR 0014).
     pub fn tourner_cle(&self) -> R<String> {
         Ok(self.j().tourner_cle()?)
-    }
-
-    /// Époque de la clé courante (0 sans rotation).
-    pub fn epoque_courante(&self) -> R<u32> {
-        Ok(self.j().epoque_courante()?)
-    }
-
-    /// Clé d'époque 0, qui donne l'adresse de la boîte (lien d'invitation).
-    pub fn cle_adresse(&self) -> R<Option<Vec<u8>>> {
-        Ok(self.j().cle_adresse()?)
-    }
-
-    /// Appareil qui rejoint avec un lien d'époque > 0 : clé d'adresse et clé courante.
-    pub fn adopter_cles(&self, adresse: Vec<u8>, epoque: u32, courante: Vec<u8>) -> R<()> {
-        Ok(self.j().adopter_cles(&adresse, epoque, &courante)?)
     }
 
     /// Journées de cet appareil, corrections appliquées.

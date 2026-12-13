@@ -10,13 +10,15 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import uniffi.pointage_ffi.Appareil
-import uniffi.pointage_ffi.Envoi
+import uniffi.pointage_ffi.DefiConsole
+import uniffi.pointage_ffi.ErreurPointage
+import uniffi.pointage_ffi.Provenance
+import uniffi.pointage_ffi.Rattachement
+import uniffi.pointage_ffi.Voie
 import uniffi.pointage_ffi.Journee
 
 /** Écran affiché. Pas de bibliothèque de navigation : un état suffit. */
@@ -38,13 +40,15 @@ data class InvitationEnCours(val empreinte: String, val role: String, val expire
 data class Chantier(val id: String, val client: String, val detail: String, val clos: Boolean, val dernier: Long)
 
 class Etat(app: Application) : AndroidViewModel(app) {
-    val appareil: Appareil = Appareil.ouvrir(app.filesDir.path)
+    val appareil: Appareil = ouvrirAppareil(app)
     private val prefs = app.getSharedPreferences("pointage", Context.MODE_PRIVATE)
-    private val synchro = Synchro(appareil, prefs, dossierFichiers(app)) { reseauLibre(app) }
 
-    var noeud by mutableStateOf(prefs.getString("noeud", null))
+    /** Fil ouvert à l'écran : la synchro y charge messages et photos même s'il est clôturé. */
+    @Volatile private var canalAffiche: String? = null
+
+    var noeud by mutableStateOf(appareil.noeud())
         private set
-    var boite by mutableStateOf(prefs.getString("boite", null))
+    var boite by mutableStateOf(appareil.boite())
         private set
     var role by mutableStateOf(appareil.role())
         private set
@@ -55,7 +59,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
     /** Hash de mes événements déjà partis (nœud ou boîte). */
     var envoyes by mutableStateOf<Set<String>>(emptySet())
     /** Heure de la dernière synchro réussie (0 : jamais). */
-    var derniereSynchro by mutableStateOf(prefs.getLong("derniere_synchro", 0L))
+    var derniereSynchro by mutableStateOf(appareil.derniereSynchro())
         private set
     var noms by mutableStateOf<Map<String, String>>(emptyMap())
         private set
@@ -88,15 +92,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
     val moi: String = appareil.clePublique()
     val membre get() = role != null
 
-    /**
-     * Une seule synchro à la fois, qu'elle vienne du bouton ou de la boucle de premier plan.
-     * Déclaré avant init : init lance déjà une synchro.
-     */
-    private val verrou = Mutex()
-
     init {
-        // Adhésion interrompue : la genèse attendue est gardée dans les réglages.
-        prefs.getString("entreprise_attendue", null)?.let { appareil.attendreEntreprise(it) }
         recharger()
         initialiserVus()
         if (noeud != null || boite != null) {
@@ -125,7 +121,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
         role = appareil.role()
         tournerApresInvitation()
         entreprise = appareil.entreprise()
-        derniereSynchro = prefs.getLong("derniere_synchro", 0L)
+        derniereSynchro = appareil.derniereSynchro()
     }
 
     /** Mise à jour de l'appli : l'historique existant est déjà lu, seules les nouveautés comptent (une seule fois). */
@@ -143,7 +139,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
 
     /** Fil ouvert : un chantier clôturé charge ses messages et ses photos maintenant, pas à l'inscription (ADR 0011, 0012). */
     fun afficherFil(canal: String) {
-        synchro.canalAffiche = canal
+        canalAffiche = canal
         if (chantiers().firstOrNull { it.id == canal }?.clos == true) synchroniser()
     }
 
@@ -168,7 +164,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
                 action()
                 message = null
             } catch (e: Exception) {
-                message = e.message ?: "Erreur"
+                message = (e as? ErreurPointage.Refus)?.detail ?: e.message ?: "Erreur"
             } finally {
                 withContext(Dispatchers.Main) { recharger() }
                 occupe = false
@@ -176,64 +172,31 @@ class Etat(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Rejoindre : adhésion signée envoyée au nœud, puis réception de l'historique (ADR 0005). */
+    /** Rejoindre par un lien d'invitation, vers un nœud ou une boîte : tout se joue dans le cœur. */
     fun rejoindre(lien: String, adresse: String, prenom: String) = lancer {
-        withContext(Dispatchers.IO) {
-            val inv = lireInvitation(lien)
-            val base = adresse.ifBlank { inv.noeud ?: "" }.trim()
-            require(base.isNotEmpty()) { "Adresse requise." }
-            require(inv.code.isNotBlank()) { "Code d'invitation requis." }
-            // Lien d'une époque > 0 (ADR 0014) : clé d'adresse et clé courante.
-            when {
-                inv.cle != null && inv.cleAdresse != null && inv.epoque > 0 -> appareil.adopterCles(inv.cleAdresse, inv.epoque.toUInt(), inv.cle)
-                inv.cle != null -> appareil.adopterCle(inv.cle)
-            }
-            if (inv.boite) return@withContext rejoindreParBoite(inv, base, prenom)
-            val r = Reseau(base)
-            val id = inv.entreprise ?: JSONObject(r.get("/api/info")).optString("id_entreprise").ifEmpty { null }
-            requireNotNull(id) { "Ce nœud n'a pas encore d'entreprise." }
-            val adh = appareil.preparerAdhesion(inv.code, prenom)
-            val rep = JSONObject(r.post("/api/evenements", synchro.lot(listOf(adh))))
-            if (rep.has("rejet")) error(rep.getString("rejet"))
-            appareil.attendreEntreprise(id)
-            prefs.edit().putString("entreprise_attendue", id).putString("noeud", base).apply()
-            synchro.recevoir(r)
-            prefs.edit().remove("entreprise_attendue").apply()
-            withContext(Dispatchers.Main) { noeud = base; Synchro.planifier(getApplication()) }
-        }
+        val voie = withContext(Dispatchers.IO) { appareil.rejoindre(lien, adresse, prenom) }
+        noeud = appareil.noeud()
+        boite = appareil.boite()
+        Synchro.planifier(getApplication())
+        if (voie == Voie.BOITE) activerNotifications()
     }
 
-    /**
-     * Rejoindre sans nœud (ADR 0006) : la clé du lien ouvre la boîte, l'historique
-     * en vient, puis l'adhésion signée y est déposée.
-     */
-    private suspend fun rejoindreParBoite(inv: Invitation, base: String, prenom: String) {
-        val id = requireNotNull(inv.entreprise) { "Lien d'invitation incomplet." }
-        require(inv.cle != null) { "Ce lien ne contient pas la clé de l'entreprise." }
-        appareil.attendreEntreprise(id)
-        prefs.edit().putString("entreprise_attendue", id).putString("boite", base).apply()
-        synchro.viaBoite()
-        appareil.adherer(inv.code, prenom)
-        synchro.viaBoite()
-        prefs.edit().remove("entreprise_attendue").apply()
-        withContext(Dispatchers.Main) { boite = base; Synchro.planifier(getApplication()); activerNotifications() }
-    }
+    /** Synchro complète, sur le fil appelant (hors du fil principal). */
+    private fun synchro(discrete: Boolean = false): Boolean =
+        appareil.synchroniser(canalAffiche, reseauLibre(getApplication()), discrete)
 
-    fun synchroniser() = lancer { withContext(Dispatchers.IO) { verrou.withLock { synchro.lancer() } } }
+    fun synchroniser() = lancer { withContext(Dispatchers.IO) { synchro() } }
 
     /**
-     * Synchro de premier plan, appelée en boucle par MainActivity : sans indicateur,
-     * et une erreur réseau passagère n'est pas affichée (le bouton ↻ la montre).
+     * Synchro de premier plan, appelée en boucle par MainActivity : sans indicateur, sans
+     * attendre une synchro déjà en cours, et une erreur réseau passagère n'est pas affichée
+     * (le bouton ↻ la montre).
      */
     suspend fun synchroDiscrete() {
         if (noeud == null && boite == null) return
-        if (!verrou.tryLock()) return
         try {
-            withContext(Dispatchers.IO) { synchro.lancer() }
-            recharger()
+            if (withContext(Dispatchers.IO) { synchro(discrete = true) }) recharger()
         } catch (_: Exception) {
-        } finally {
-            verrou.unlock()
         }
     }
 
@@ -244,9 +207,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
 
     /** Adresse du nœud (Paramètres) : enregistrée, puis première synchro. */
     fun reglerNoeud(adresse: String) {
-        val base = adresse.trim().trimEnd('/')
-        prefs.edit().putString("noeud", base.ifEmpty { null }).apply()
-        noeud = base.ifEmpty { null }
+        noeud = appareil.reglerNoeud(adresse)
         if (noeud != null) {
             Synchro.planifier(getApplication())
             synchroniser()
@@ -261,9 +222,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
 
     /** Adresse de la boîte aux lettres (Paramètres) : enregistrée, puis première synchro. */
     fun reglerBoite(adresse: String) {
-        val base = adresse.trim().trimEnd('/')
-        prefs.edit().putString("boite", base.ifEmpty { null }).apply()
-        boite = base.ifEmpty { null }
+        boite = appareil.reglerBoite(adresse)
         if (boite != null) {
             Synchro.planifier(getApplication())
             synchroniser()
@@ -277,7 +236,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
     fun emettre(type: String, corps: JSONObject, ensuite: () -> Unit = {}) = lancer {
         withContext(Dispatchers.IO) { appareil.emettre(type, corps.toString()) }
         withContext(Dispatchers.Main) { ensuite() }
-        withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
+        withContext(Dispatchers.IO) { runCatching { synchro() } }
     }
 
     /** Émet canal.creation puis ouvre le fil du nouveau canal (son identifiant est le hash de l'événement). */
@@ -285,7 +244,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
         val corps = JSONObject().put("client", client.trim()).put("equipement", equipement.trim()).put("motif", motif.trim())
         val canal = withContext(Dispatchers.IO) { appareil.emettre("canal.creation", corps.toString()) }
         withContext(Dispatchers.Main) { vue = Vue.Fil(canal) }
-        withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
+        withContext(Dispatchers.IO) { runCatching { synchro() } }
     }
 
     /** Clients déjà connus, d'après les canal.creation, sans doublon. */
@@ -311,7 +270,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
                 .put("taille", octets.size).put("apercu", "Photo")
             appareil.emettre("message.photo", corps.toString())
         }
-        withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
+        withContext(Dispatchers.IO) { runCatching { synchro() } }
     }
 
     /**
@@ -345,14 +304,8 @@ class Etat(app: Application) : AndroidViewModel(app) {
     }
 
     /** Change le rôle d'un membre (ADR 0007) ; le cœur refuse, par exemple, de retirer le dernier responsable. */
-    /** Clés du lien d'invitation : la courante, et, après une rotation, son époque et la clé d'adresse (ADR 0014). */
-    private fun paramsCle(): String {
-        val courante = appareil.cleEntreprise() ?: return ""
-        val epoque = appareil.epoqueCourante().toInt()
-        val adresse = appareil.cleAdresse()
-        return if (epoque == 0 || adresse == null) "&k=${cleEnBase64(courante)}"
-        else "&k=${cleEnBase64(courante)}&n=$epoque&k0=${cleEnBase64(adresse)}"
-    }
+    /** Clés du lien d'invitation, lues par le cœur (ADR 0014). */
+    private fun paramsCle(): String = appareil.parametresCleInvitation()
 
     /**
      * Retire un membre (ADR 0013) : seq_max = dernier numéro de sa chaîne connu ici, puis
@@ -366,7 +319,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
             appareil.tournerCle()
         }
         withContext(Dispatchers.Main) { fini() }
-        withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
+        withContext(Dispatchers.IO) { runCatching { synchro() } }
     }
 
     /**
@@ -394,7 +347,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
                     finies.forEach { ed.putBoolean("cle_tournee_$it", true) }
                     ed.apply()
                     withContext(Dispatchers.Main) { recharger() }
-                    runCatching { synchro.lancer() }
+                    runCatching { synchro() }
                 }
             } catch (_: Exception) {
             } finally {
@@ -420,75 +373,38 @@ class Etat(app: Application) : AndroidViewModel(app) {
             prefs.edit().putBoolean("cle_tournee_$empreinte", true).apply()
         }
         withContext(Dispatchers.Main) { fini() }
-        withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
+        withContext(Dispatchers.IO) { runCatching { synchro() } }
     }
 
     /**
-     * Console du nœud (ADR 0009) : signe le défi scanné sur l'ordinateur et l'envoie
-     * à notre propre nœud. Refuse un QR qui ne vient pas du nœud de l'entreprise.
+     * Console du nœud (ADR 0009) : le cœur vérifie que le QR vient bien de notre nœud,
+     * signe le défi scanné sur l'ordinateur et l'envoie.
      */
     fun ouvrirConsole(defi: DefiConsole, fini: () -> Unit) = lancer {
-        val base = noeudDuDefi(defi)
-        val chemin = "/api/console/defi/${defi.defi}/accepter"
-        withContext(Dispatchers.IO) {
-            try {
-                Reseau(base).postOctets(chemin, ByteArray(0), mapOf("x-pointage-auth" to appareil.enteteAuth("POST $chemin")))
-            } catch (e: java.io.IOException) {
-                throw java.io.IOException(erreurNoeud(e.message), e)
-            }
-        }
-        withContext(Dispatchers.Main) { fini() }
+        withContext(Dispatchers.IO) { appareil.accepterConsole(defi) }
+        fini()
     }
 
     /**
-     * Rattache un nœud vierge par QR (ADR 0010) : crée une invitation « noeud », remet
-     * au nœud tout le journal avec le code, puis règle son adresse dans l'appli.
+     * Rattache un nœud vierge par QR (ADR 0010) : le cœur crée l'invitation « noeud », remet
+     * au nœud tout le journal avec le code, puis règle son adresse.
      */
-    fun rattacherNoeud(origine: String, codeNoeud: String, fini: () -> Unit) = lancer {
-        val code = nouveauCode()
-        val corps = JSONObject().put("code_hash", empreinteCode(code)).put("role", "noeud")
-            .put("expire", System.currentTimeMillis() + RATTACHEMENT_VALIDITE_MS)
-        withContext(Dispatchers.IO) {
-            // Un faux QR ne doit pas pouvoir détourner une entreprise qui a déjà son nœud :
-            // remplacer un nœud passe par sa sauvegarde ou par POINTAGE_INVITATION.
-            if (appareil.membres().any { it.role == "noeud" }) throw IllegalStateException(REFUS_DEJA_UN_NOEUD)
-            appareil.emettre("invitation", corps.toString())
-            val lot = org.json.JSONArray()
-            appareil.journalComplet().forEach { lot.put(JSONObject().put("charge", it.charge).put("sig", it.sig)) }
-            val envoi = JSONObject().put("code", code).put("code_noeud", codeNoeud).put("lot", lot).toString()
-            val reponse = try {
-                Reseau(origine).post("/api/rattacher", envoi)
-            } catch (e: java.io.IOException) {
-                throw java.io.IOException(erreurNoeud(e.message), e)
-            }
-            val acquis = JSONObject(reponse).optJSONArray("acquis") ?: org.json.JSONArray()
-            for (i in 0 until acquis.length()) acquis.optJSONObject(i)?.optString("hash")?.let { appareil.confirmer(it) }
-        }
-        withContext(Dispatchers.Main) { reglerNoeud(origine); fini() }
-    }
-
-    /** Nœud de l'entreprise, à condition que le QR scanné vienne bien de lui. */
-    private suspend fun noeudDuDefi(defi: DefiConsole): String {
-        val base = noeud ?: throw IllegalStateException("Aucun nœud réglé : la console est servie par le nœud.")
-        val cleNoeud = withContext(Dispatchers.IO) { appareil.membres() }.filter { it.role == "noeud" }.map { it.cle }
-        if (cleNoeud.none { it.startsWith(defi.debutCle) }) throw IllegalStateException("Ce code ne vient pas du nœud de ton entreprise.")
-        return base
+    fun rattacherNoeud(qr: Rattachement, fini: () -> Unit) = lancer {
+        withContext(Dispatchers.IO) { appareil.rattacherNoeud(qr) }
+        noeud = appareil.noeud()
+        Synchro.planifier(getApplication())
+        fini()
     }
 
     /** Qui a demandé la connexion à la console (navigateur, âge, adresse si connue), avant d'ouvrir. */
-    fun lireProvenance(defi: DefiConsole, recu: (ProvenanceConsole) -> Unit, echec: () -> Unit) = lancer {
-        val base = noeudDuDefi(defi)
-        val chemin = "/api/console/defi/${defi.defi}"
-        val p = withContext(Dispatchers.IO) {
-            try {
-                JSONObject(Reseau(base).get(chemin, mapOf("x-pointage-auth" to appareil.enteteAuth("GET $chemin"))))
-            } catch (e: java.io.IOException) {
-                withContext(Dispatchers.Main) { echec() }
-                throw java.io.IOException(erreurNoeud(e.message), e)
-            }
+    fun lireProvenance(defi: DefiConsole, recu: (Provenance) -> Unit, echec: () -> Unit) = lancer {
+        val p = try {
+            withContext(Dispatchers.IO) { appareil.provenanceConsole(defi) }
+        } catch (e: Exception) {
+            echec()
+            throw e
         }
-        val ip = p.optString("ip").takeIf { !p.isNull("ip") && it.isNotBlank() }
-        withContext(Dispatchers.Main) { recu(ProvenanceConsole(p.optString("appareil", "Navigateur inconnu"), ip, p.optLong("age_ms"))) }
+        recu(p)
     }
 
     /** Invitation « noeud » : seul le code est utile, il va dans POINTAGE_INVITATION du nœud. */
@@ -594,8 +510,5 @@ class Etat(app: Application) : AndroidViewModel(app) {
 
     fun nom(cle: String) = if (cle == moi) "Moi" else noms[cle] ?: "Appareil ${cle.take(6)}"
 }
-
-/** Validité de l'invitation « nœud » d'un rattachement par QR : le nœud l'utilise aussitôt. */
-private const val RATTACHEMENT_VALIDITE_MS = 10 * 60_000L
 
 const val REFUS_DEJA_UN_NOEUD = "Ton entreprise a déjà un nœud."

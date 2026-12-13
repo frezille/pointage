@@ -13,7 +13,6 @@ import org.unifiedpush.android.connector.PushService
 import org.unifiedpush.android.connector.UnifiedPush
 import org.unifiedpush.android.connector.data.PushEndpoint
 import org.unifiedpush.android.connector.data.PushMessage
-import uniffi.pointage_ffi.Appareil
 
 /**
  * Réveil par UnifiedPush, utilisé seulement si un distributeur est déjà installé. Le message reçu ne contient rien
@@ -33,13 +32,12 @@ object Reveil {
      * `fin(false)` : aucun distributeur installé. Sans effet si aucune boîte n'est configurée.
      */
     fun activer(contexte: Context, fin: (Boolean) -> Unit) {
-        val prefs = contexte.getSharedPreferences("pointage", Context.MODE_PRIVATE)
-        val adresse = prefs.getString("boite", null) ?: return
-        // Réseau : hors du fil principal.
+        // Journal et réseau : hors du fil principal.
         Thread {
             val vapid = runCatching {
-                val appareil = Appareil.ouvrir(contexte.filesDir.path)
-                Boite(adresse, appareil.idBoite() ?: return@Thread, appareil.jetonBoite() ?: return@Thread).cleVapid()
+                val appareil = ouvrirAppareil(contexte)
+                if (appareil.boite() == null || appareil.idBoite() == null) return@Thread
+                appareil.cleVapid()
             }.getOrNull() ?: return@Thread
             // Plusieurs distributeurs : le choix par défaut du connecteur s'applique.
             UnifiedPush.tryUseCurrentOrDefaultDistributor(contexte) { reussi ->
@@ -66,13 +64,7 @@ class PushRecepteur : PushService() {
         val cles = endpoint.pubKeySet ?: return
         if (endpoint.temporary) return
         Thread {
-            runCatching {
-                val appareil = Appareil.ouvrir(applicationContext.filesDir.path)
-                val prefs = applicationContext.getSharedPreferences("pointage", Context.MODE_PRIVATE)
-                val adresse = prefs.getString("boite", null) ?: return@runCatching
-                Boite(adresse, appareil.idBoite() ?: return@runCatching, appareil.jetonBoite() ?: return@runCatching)
-                    .abonner(endpoint.url, cles.pubKey, cles.auth)
-            }
+            runCatching { ouvrirAppareil(applicationContext).abonnerReveils(endpoint.url, cles.pubKey, cles.auth) }
         }.start()
     }
 

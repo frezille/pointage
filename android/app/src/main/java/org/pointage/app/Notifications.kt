@@ -35,10 +35,9 @@ fun nouveauxDesAutres(avant: Set<String>, apres: List<JSONObject>, moi: String):
  * événements, ni au premier chargement (journal vide avant), ni si l'appli est visible.
  */
 fun synchroniserEtNotifier(contexte: Context) {
-    val prefs = contexte.getSharedPreferences("pointage", Context.MODE_PRIVATE)
-    val appareil = Appareil.ouvrir(contexte.filesDir.path)
+    val appareil = ouvrirAppareil(contexte)
     val avant = evenements(appareil).map { it.optString("hash") }.toSet()
-    Synchro(appareil, prefs, dossierFichiers(contexte)) { reseauLibre(contexte) }.lancer()
+    appareil.synchroniser(null, reseauLibre(contexte), false)
     if (avant.isEmpty() || Notifications.premierPlan) return
     val nouveaux = nouveauxDesAutres(avant, evenements(appareil), appareil.clePublique())
     if (nouveaux.isNotEmpty()) Notifications.afficher(contexte, appareil, nouveaux)

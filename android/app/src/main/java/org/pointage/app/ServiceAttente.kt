@@ -20,7 +20,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import uniffi.pointage_ffi.Appareil
 
 /** Choix du mode de notification en arrière-plan. */
 object Arriere {
@@ -30,7 +29,7 @@ object Arriere {
 
     /** Coupé sans boîte ou si l'interrupteur est éteint ; UnifiedPush si un distributeur est déjà là ; sinon direct. */
     fun mode(c: Context): Mode = when {
-        prefs(c).getString("boite", null) == null || !prefs(c).getBoolean("arriere_plan", true) -> Mode.COUPE
+        !prefs(c).getBoolean("arriere_plan", true) || ouvrirAppareil(c).boite() == null -> Mode.COUPE
         Reveil.distributeurPresent(c) -> Mode.UNIFIEDPUSH
         else -> Mode.DIRECT
     }
@@ -84,13 +83,12 @@ class ServiceAttente : Service() {
         val prefs = getSharedPreferences("pointage", Context.MODE_PRIVATE)
         var pause = 5_000L
         while (currentCoroutineContext().isActive) {
-            val adresse = prefs.getString("boite", null)
-            if (adresse == null || !prefs.getBoolean("arriere_plan", true)) break
+            if (!prefs.getBoolean("arriere_plan", true)) break
             try {
-                val appareil = Appareil.ouvrir(filesDir.path)
-                val boite = Boite(adresse, appareil.idBoite() ?: break, appareil.jetonBoite() ?: break)
-                val depuis = prefs.getLong("rang_boite", 0)
-                if (boite.attendre(depuis) > depuis) synchroniserEtNotifier(applicationContext)
+                val appareil = ouvrirAppareil(applicationContext)
+                // Sans boîte, ou sans la clé qui l'ouvre : rien à écouter.
+                if (appareil.boite() == null || appareil.idBoite() == null) break
+                if (appareil.attendreBoite()) synchroniserEtNotifier(applicationContext)
                 pause = 5_000L
                 delay(1_000) // jamais de boucle serrée, même si le serveur répond sans attendre
             } catch (e: Exception) {
