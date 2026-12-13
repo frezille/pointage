@@ -250,8 +250,10 @@ pub enum ErreurBoite {
     IdInvalide,
     JetonRefuse,
     EnveloppeInvalide,
-    /// Le plafond de stockage du serveur est atteint.
+    /// Le plafond de stockage du serveur, ou le quota de la boîte, est atteint.
     Pleine,
+    /// Le serveur héberge déjà le nombre maximal de boîtes.
+    TropDeBoites,
     /// Abonnement aux réveils mal formé ou vers une destination refusée.
     AbonnementInvalide,
     /// Trop d'abonnements actifs pour cette boîte.
@@ -267,6 +269,7 @@ impl ErreurBoite {
             Self::JetonRefuse => "jeton refusé",
             Self::EnveloppeInvalide => "enveloppe invalide",
             Self::Pleine => "boîte aux lettres pleine",
+            Self::TropDeBoites => "trop de boîtes sur ce serveur",
             Self::AbonnementInvalide => "abonnement invalide",
             Self::TropDAbonnements => "trop d'abonnements",
             Self::Interne => "erreur interne",
@@ -300,10 +303,20 @@ pub struct Boite {
     /// Taille maximale de la base, en octets : sans quota par boîte, c'est ce
     /// qui empêche un serveur public de remplir le disque.
     plafond: u64,
+    /// Octets au plus par boîte (enveloppes et fichiers).
+    quota: u64,
+    /// Nombre maximal de boîtes : sans lui, n'importe qui pourrait créer des
+    /// boîtes jusqu'au plafond et bloquer celle de l'équipe.
+    boites_max: i64,
 }
 
 /// Plafond par défaut de la base des boîtes : 1 Gio.
 pub const PLAFOND_DEFAUT: u64 = 1024 * 1024 * 1024;
+/// Quota par défaut d'une boîte : le plafond entier (une seule équipe).
+pub const QUOTA_DEFAUT: u64 = PLAFOND_DEFAUT;
+/// Nombre de boîtes par défaut : une entreprise n'en utilise qu'une (ADR 0014,
+/// adresse fixe), la marge couvre les essais et une réinstallation.
+pub const BOITES_MAX_DEFAUT: i64 = 10;
 
 /// Comparaison en temps constant de deux SHA-256 (hex ou octets de même longueur).
 fn egaux(a: &[u8], b: &[u8]) -> bool {
@@ -357,12 +370,49 @@ impl Boite {
         Ok(Self {
             db: Mutex::new(db),
             plafond: PLAFOND_DEFAUT,
+            quota: QUOTA_DEFAUT,
+            boites_max: BOITES_MAX_DEFAUT,
         })
     }
 
     pub fn avec_plafond(mut self, octets: u64) -> Self {
         self.plafond = octets;
         self
+    }
+
+    pub fn avec_quota(mut self, octets: u64) -> Self {
+        self.quota = octets;
+        self
+    }
+
+    pub fn avec_boites_max(mut self, n: i64) -> Self {
+        self.boites_max = n;
+        self
+    }
+
+    /// Refuse un dépôt qui créerait une boîte de trop, ou dépasserait le quota de la sienne.
+    fn controler_place(&self, db: &Connection, id: &str, taille: usize) -> Result<(), ErreurBoite> {
+        let existe: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM boites WHERE id=?1)",
+            [id],
+            |r| r.get(0),
+        )?;
+        if !existe {
+            let n: i64 = db.query_row("SELECT COUNT(*) FROM boites", [], |r| r.get(0))?;
+            if n >= self.boites_max {
+                return Err(ErreurBoite::TropDeBoites);
+            }
+        }
+        let occupe: i64 = db.query_row(
+            "SELECT (SELECT COALESCE(SUM(LENGTH(donnees)), 0) FROM enveloppes WHERE boite=?1)
+                  + (SELECT COALESCE(SUM(LENGTH(donnees)), 0) FROM fichiers WHERE boite=?1)",
+            [id],
+            |r| r.get(0),
+        )?;
+        if occupe.max(0) as u64 + taille as u64 > self.quota {
+            return Err(ErreurBoite::Pleine);
+        }
+        Ok(())
     }
 
     /// Taille occupée par la base (pages utilisées), en octets.
@@ -413,6 +463,7 @@ impl Boite {
         }
         db.execute_batch("BEGIN IMMEDIATE")?;
         let r = (|| {
+            self.controler_place(&db, id, octets.len())?;
             Self::controler(&db, id, jeton, true)?;
             db.execute(
                 "INSERT INTO enveloppes (boite, recu_le, donnees) VALUES (?1, ?2, ?3)",
@@ -442,6 +493,7 @@ impl Boite {
         let db = self.db.lock().unwrap_or_else(|e| e.into_inner());
         db.execute_batch("BEGIN IMMEDIATE")?;
         let r = (|| {
+            self.controler_place(&db, id, octets.len())?;
             Self::controler(&db, id, jeton, true)?;
             let present: bool = db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM fichiers WHERE boite=?1 AND nom=?2)",
@@ -779,6 +831,31 @@ mod tests {
         );
         // Un dépôt refusé n'a rien écrit, et ne vole pas une boîte inconnue.
         assert_eq!(b.lire(&id, &jeton, 0).unwrap().len(), 1);
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn quota_par_boite_et_nombre_de_boites() {
+        let (b, d) = boite_temp();
+        let b = b.avec_quota(120 * 1024).avec_boites_max(2);
+        let depot = |n: u8, taille: usize| {
+            let id = id_boite(&cle(n));
+            let e = sceller(&cle(n), 0, &id, &"x".repeat(taille), "b").unwrap();
+            b.deposer(&id, &jeton_boite(&cle(n)), &e)
+        };
+        assert!(depot(1, 50_000).is_ok());
+        assert!(depot(1, 50_000).is_ok());
+        assert_eq!(
+            depot(1, 50_000),
+            Err(ErreurBoite::Pleine),
+            "quota de la boîte 1"
+        );
+        assert!(depot(2, 50_000).is_ok(), "la boîte 2 a son propre quota");
+        assert_eq!(depot(3, 100), Err(ErreurBoite::TropDeBoites));
+        assert!(
+            depot(2, 100).is_ok(),
+            "une boîte existante n'est pas freinée"
+        );
         std::fs::remove_dir_all(d).unwrap();
     }
 

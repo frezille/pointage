@@ -19,6 +19,7 @@ use serde_json::{Value, json};
 use std::sync::{LazyLock, Mutex};
 
 use crate::console::{self, Sessions};
+use crate::rejeu::AuthentifierUneFois;
 use crate::{DEMARRAGE, DOSSIER_FICHIERS, Erreur, Etat, VERSION_APPLI, court, err, log};
 
 static SESSIONS: LazyLock<Mutex<Sessions>> = LazyLock::new(Mutex::default);
@@ -30,6 +31,7 @@ fn sessions() -> std::sync::MutexGuard<'static, Sessions> {
 pub fn routes() -> Router<Etat> {
     Router::new()
         .route("/api/console/defi", post(defi))
+        .route("/api/console/defi/{defi}", get(provenance))
         .route("/api/console/defi/{defi}/accepter", post(accepter))
         .route("/api/console/session", post(session))
         .route("/api/console/donnees", get(donnees))
@@ -81,7 +83,7 @@ async fn attendre(
 
 /// Nouveau défi de connexion, avec son QR. Public : sans téléphone de
 /// responsable pour le signer, un défi ne donne accès à rien.
-async fn defi(State(e): State<Etat>) -> Result<Json<Value>, Erreur> {
+async fn defi(State(e): State<Etat>, h: HeaderMap) -> Result<Json<Value>, Erreur> {
     let j = e.lock().await;
     let entreprise = j
         .entreprise()
@@ -92,8 +94,17 @@ async fn defi(State(e): State<Etat>) -> Result<Json<Value>, Erreur> {
                 "nœud pas encore rattaché : invite-le depuis l'appli",
             )
         })?;
+    let lire = |nom: &str| h.get(nom).and_then(|v| v.to_str().ok());
+    let provenance = console::Provenance {
+        appareil: console::appareil_du_navigateur(lire("user-agent").unwrap_or("")),
+        ip: crate::limite::nom_entete_ip()
+            .and_then(lire)
+            .map(|ip| ip.split(',').next().unwrap_or("").trim().to_string())
+            .filter(|ip| !ip.is_empty() && ip.len() <= 45),
+        cree: 0,
+    };
     let (d, secret) = sessions()
-        .nouveau_defi(now_ms())
+        .nouveau_defi_de(now_ms(), provenance)
         .map_err(|x| err(StatusCode::TOO_MANY_REQUESTS, x))?;
     let svg = qrcode::QrCode::new(console::texte_qr(&j.cle_publique(), &d).as_bytes())
         .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "QR impossible"))?
@@ -103,6 +114,36 @@ async fn defi(State(e): State<Etat>) -> Result<Json<Value>, Erreur> {
     Ok(Json(json!({
         "defi": d, "secret": secret, "qr_svg": svg,
         "valable_ms": console::DUREE_DEFI_MS, "entreprise": entreprise,
+    })))
+}
+
+/// Le téléphone d'un responsable lit qui a demandé le défi scanné, avant de le
+/// signer (en-tête x-pointage-auth sur « GET /api/console/defi/{defi} »).
+async fn provenance(
+    State(e): State<Etat>,
+    Path(d): Path<String>,
+    h: HeaderMap,
+) -> Result<Json<Value>, Erreur> {
+    let j = e.lock().await;
+    let auth = h
+        .get("x-pointage-auth")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "authentification manquante"))?;
+    let cle = j
+        .authentifier_une_fois(auth, &format!("GET /api/console/defi/{d}"))
+        .map_err(|x| err(StatusCode::UNAUTHORIZED, x))?;
+    if j.role(&cle).ok().flatten().as_deref() != Some("responsable") {
+        return Err(err(StatusCode::FORBIDDEN, RESERVE));
+    }
+    let maintenant = now_ms();
+    let p = sessions().provenance(&d, maintenant).ok_or_else(|| {
+        err(
+            StatusCode::GONE,
+            "code expiré : rafraîchis la page de l'ordinateur",
+        )
+    })?;
+    Ok(Json(json!({
+        "appareil": p.appareil, "ip": p.ip, "age_ms": maintenant - p.cree,
     })))
 }
 
@@ -119,7 +160,7 @@ async fn accepter(
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "authentification manquante"))?;
     let cle = j
-        .authentifier(auth, &format!("POST /api/console/defi/{d}/accepter"))
+        .authentifier_une_fois(auth, &format!("POST /api/console/defi/{d}/accepter"))
         .map_err(|x| err(StatusCode::UNAUTHORIZED, x))?;
     let role = j
         .role(&cle)
@@ -238,13 +279,36 @@ async fn donnees(State(e): State<Etat>, h: HeaderMap) -> Result<Json<Value>, Err
 }
 
 /// Santé du nœud : intégrité du journal, place prise, sessions ouvertes.
-async fn etat(State(e): State<Etat>, h: HeaderMap) -> Result<Json<Value>, Erreur> {
-    let j = e.lock().await;
-    let (courante, _) = session_de(&j, &h)?;
-    let integrite = match j.verifier_tout() {
+/// Dernière vérification complète : (derniers rangs, quand, résultat).
+static INTEGRITE: LazyLock<Mutex<Option<Verification>>> = LazyLock::new(Mutex::default);
+type Verification = ((i64, i64), i64, Value);
+/// Même sans ajout, le journal est revérifié en entier au plus toutes les minutes :
+/// la console se rafraîchit à chaque événement, et chaque appel relisait tout.
+const INTEGRITE_VALIDE_MS: i64 = 60_000;
+
+fn integrite(j: &pointage_core::journal::Journal) -> Value {
+    let rangs = j.derniers_rangs().ok();
+    let mut cache = INTEGRITE.lock().unwrap_or_else(|e| e.into_inner());
+    if let (Some(r), Some((rc, quand, v))) = (rangs, cache.as_ref())
+        && r == *rc
+        && now_ms() - quand < INTEGRITE_VALIDE_MS
+    {
+        return v.clone();
+    }
+    let v = match j.verifier_tout() {
         Ok(n) => json!({ "ok": true, "evenements": n }),
         Err(x) => json!({ "ok": false, "erreur": x }),
     };
+    if let Some(r) = rangs {
+        *cache = Some((r, now_ms(), v.clone()));
+    }
+    v
+}
+
+async fn etat(State(e): State<Etat>, h: HeaderMap) -> Result<Json<Value>, Erreur> {
+    let j = e.lock().await;
+    let (courante, _) = session_de(&j, &h)?;
+    let integrite = integrite(&j);
     let dossier = DOSSIER_FICHIERS.get();
     let (nombre, octets) = dossier
         .and_then(|d| std::fs::read_dir(d).ok())
@@ -346,13 +410,36 @@ async fn fermer(
     Ok(Json(json!({ "ok": true })))
 }
 
+/// Code de rattachement du nœud vierge, tiré au démarrage (ADR 0010).
+static CODE_RATTACHEMENT: LazyLock<Mutex<console::CodeRattachement>> =
+    LazyLock::new(|| Mutex::new(console::CodeRattachement::nouveau()));
+
+/// Code à écrire dans les logs au démarrage d'un nœud vierge.
+pub fn code_rattachement() -> String {
+    code().code().to_string()
+}
+
+fn code() -> std::sync::MutexGuard<'static, console::CodeRattachement> {
+    CODE_RATTACHEMENT.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 fn fenetre() -> bool {
-    console::fenetre_ouverte(*DEMARRAGE.get().unwrap_or(&0), now_ms())
+    console::fenetre_ouverte(*DEMARRAGE.get().unwrap_or(&0), now_ms()) && !code().epuise()
+}
+
+/// Vérifie le code saisi ou scanné ; un code faux compte, et ferme la fenêtre au cinquième.
+fn verifier_code(propose: &str) -> Result<(), Erreur> {
+    code().verifier(propose).map_err(|x| {
+        log(format_args!("rattachement : {x}"));
+        err(StatusCode::FORBIDDEN, x)
+    })
 }
 
 #[derive(Deserialize)]
 struct Origine {
     origine: String,
+    #[serde(default)]
+    code: Option<String>,
 }
 
 /// Nœud vierge (ADR 0010) : QR « Rattacher ce nœud » tant que la fenêtre est ouverte.
@@ -370,12 +457,19 @@ async fn rattachement(
     if !console::origine_valide(&o.origine) {
         return Err(err(StatusCode::BAD_REQUEST, "adresse du nœud invalide"));
     }
-    let svg = qrcode::QrCode::new(console::texte_qr_rattachement(&o.origine).as_bytes())
+    let reste = console::FENETRE_RATTACHEMENT_MS - (now_ms() - DEMARRAGE.get().unwrap_or(&0));
+    let Some(propose) = o.code.filter(|c| !c.trim().is_empty()) else {
+        return Ok(Json(
+            json!({ "ouvert": true, "code_requis": true, "reste_ms": reste }),
+        ));
+    };
+    verifier_code(&propose)?;
+    let texte = console::texte_qr_rattachement(&propose.trim().to_ascii_uppercase(), &o.origine);
+    let svg = qrcode::QrCode::new(texte.as_bytes())
         .map_err(|_| err(StatusCode::INTERNAL_SERVER_ERROR, "QR impossible"))?
         .render::<qrcode::render::svg::Color>()
         .min_dimensions(240, 240)
         .build();
-    let reste = console::FENETRE_RATTACHEMENT_MS - (now_ms() - DEMARRAGE.get().unwrap_or(&0));
     Ok(Json(
         json!({ "ouvert": true, "qr_svg": svg, "reste_ms": reste }),
     ))
@@ -384,6 +478,9 @@ async fn rattachement(
 #[derive(Deserialize)]
 struct Rattachement {
     code: String,
+    /// Code de rattachement lu dans les logs, porté par le QR (ADR 0010).
+    #[serde(default)]
+    code_noeud: String,
     lot: Vec<crate::Envoi>,
 }
 
@@ -404,6 +501,7 @@ async fn rattacher(
             "rattachement fermé : redémarre le nœud, puis scanne dans les 10 min",
         ));
     }
+    verifier_code(&r.code_noeud)?;
     let lot: Vec<(String, String)> = r.lot.into_iter().map(|e| (e.charge, e.sig)).collect();
     match j.adopter(&lot, &r.code) {
         Ok(acquis) => {

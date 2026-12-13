@@ -2,6 +2,19 @@
 
 ## Non publié
 
+### Sécurité (rattachement et console)
+- Nœud vierge : code de 6 caractères écrit dans ses logs au démarrage, demandé par sa page avant le QR, porté par le QR (version 2, `pointage-noeud:2:<code>:<origine>`) et vérifié par `POST /api/rattacher`. Cinq codes faux ferment la fenêtre (amendement de l'ADR 0010). L'appli refuse les QR de version 1.
+- Console : avant « Ouvrir », le téléphone montre le navigateur qui a demandé la connexion, l'âge de la demande et, si le proxy la transmet, son adresse (`GET /api/console/defi/{defi}`, amendement de l'ADR 0009).
+
+### Sécurité (épinglage)
+- CI : actions GitHub épinglées par empreinte de commit (checkout, gitleaks, rust-toolchain avec `toolchain: stable`, setup-node).
+### Sécurité (durcissement du nœud et de la boîte)
+- Nœud et boîte : en-têtes de sécurité sur toutes les réponses (CSP stricte sans script ni style en ligne, `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`). Les quatre styles en ligne de la console passent en classes CSS.
+- Nœud et boîte : limite de débit sans dépendance, 300 requêtes par minute et par source, refus 429. La source est l'adresse du client si `POINTAGE_ENTETE_IP` nomme l'en-tête posé par le proxy, sinon la clé d'appareil ou la boîte.
+- Nœud : un en-tête d'authentification signé ne sert qu'une fois (« requête déjà reçue »). Le téléphone signe avec un horodatage strictement croissant.
+- Boîte : quota par boîte (`POINTAGE_BOITE_QUOTA_MO`) et nombre de boîtes hébergées (`POINTAGE_BOITE_MAX`, 10 par défaut), refus 507.
+- Console : le journal n'est revérifié en entier que s'il a changé, ou au plus une fois par minute, au lieu de l'être à chaque rafraîchissement.
+
 ### Corrigé (démarrage)
 - Appli Android : plantage au démarrage d'un téléphone responsable (verrou de rotation de clé utilisé par `init` avant d'être créé).
 

@@ -23,7 +23,11 @@ use tower_http::services::ServeDir;
 mod boite;
 mod console;
 mod console_api;
+mod limite;
+mod rejeu;
 mod reveil;
+
+use rejeu::AuthentifierUneFois;
 
 type Etat = Arc<Mutex<Journal>>;
 
@@ -148,6 +152,8 @@ async fn main() {
                 .merge(console_api::routes())
                 .fallback_service(ServeDir::new(web))
                 .layer(middleware::from_fn(revalider_coquille))
+                .layer(middleware::from_fn(entetes_securite))
+                .layer(middleware::from_fn(limite::limiter))
                 .layer(middleware::from_fn(journaliser))
                 .with_state(etat);
             let l = tokio::net::TcpListener::bind(&adresse).await.expect("bind");
@@ -167,16 +173,28 @@ async fn main() {
     }
 }
 
+/// Entier positif lu dans une variable d'environnement, si elle est renseignée.
+fn env_nombre(nom: &str) -> Option<u64> {
+    std::env::var(nom)
+        .ok()
+        .and_then(|v| v.trim().parse::<u64>().ok())
+}
+
 async fn servir_boite(donnees: &std::path::Path, adresse: Option<String>) {
     let adresse = adresse.unwrap_or_else(|| "127.0.0.1:8080".into());
     // POINTAGE_BOITE_MAX_MO : plafond de la base (1024 Mo par défaut).
-    let plafond = std::env::var("POINTAGE_BOITE_MAX_MO")
-        .ok()
-        .and_then(|v| v.trim().parse::<u64>().ok())
+    let plafond = env_nombre("POINTAGE_BOITE_MAX_MO")
         .map_or(pointage_core::boite::PLAFOND_DEFAUT, |mo| mo * 1024 * 1024);
+    // POINTAGE_BOITE_QUOTA_MO : quota d'une boîte (le plafond par défaut) ;
+    // POINTAGE_BOITE_MAX : nombre de boîtes hébergées (10 par défaut).
+    let quota = env_nombre("POINTAGE_BOITE_QUOTA_MO").map_or(plafond, |mo| mo * 1024 * 1024);
+    let boites_max = env_nombre("POINTAGE_BOITE_MAX")
+        .map_or(pointage_core::boite::BOITES_MAX_DEFAUT, |n| n as i64);
     let b = pointage_core::boite::Boite::ouvrir(&donnees.join("boite.sqlite"))
         .expect("ouverture de la boîte")
-        .avec_plafond(plafond);
+        .avec_plafond(plafond)
+        .avec_quota(quota)
+        .avec_boites_max(boites_max);
     // Clé VAPID créée au premier démarrage ; POINTAGE_VAPID_SUB : contact du
     // serveur, transmis au distributeur de notifications.
     let cle = reveil::charger_cle(donnees).expect("clé VAPID");
@@ -185,11 +203,15 @@ async fn servir_boite(donnees: &std::path::Path, adresse: Option<String>) {
         .filter(|v| !v.trim().is_empty())
         .unwrap_or_else(|| "mailto:admin@exemple.fr".into());
     let reveil = std::sync::Arc::new(reveil::Reveil::nouveau(cle, sub));
-    let app = boite::routes(std::sync::Arc::new(b), reveil).layer(middleware::from_fn(journaliser));
+    let app = boite::routes(std::sync::Arc::new(b), reveil)
+        .layer(middleware::from_fn(entetes_securite))
+        .layer(middleware::from_fn(limite::limiter))
+        .layer(middleware::from_fn(journaliser));
     let l = tokio::net::TcpListener::bind(&adresse).await.expect("bind");
     log(format_args!(
-        "boîte aux lettres en écoute sur http://{adresse}, plafond {} Mo",
-        plafond / 1024 / 1024
+        "boîte aux lettres en écoute sur http://{adresse}, plafond {} Mo, {} Mo et {boites_max} boîtes au plus",
+        plafond / 1024 / 1024,
+        quota / 1024 / 1024
     ));
     axum::serve(l, app).await.unwrap();
 }
@@ -254,6 +276,33 @@ async fn revalider_coquille(req: Request, next: Next) -> Response {
     rep
 }
 
+/// Politique de contenu de la console : aucun script ni style en ligne, rien
+/// d'autre que le nœud lui-même ; le QR est un SVG inséré dans la page.
+const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; \
+img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; \
+base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
+/// En-têtes de sécurité sur toutes les réponses : pas d'interprétation du type,
+/// pas d'affichage dans un cadre, pas d'adresse transmise aux liens sortants.
+async fn entetes_securite(req: Request, next: Next) -> Response {
+    let mut rep = next.run(req).await;
+    let h = rep.headers_mut();
+    h.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        HeaderValue::from_static("nosniff"),
+    );
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    h.insert(
+        header::REFERRER_POLICY,
+        HeaderValue::from_static("no-referrer"),
+    );
+    h.insert(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static(CSP),
+    );
+    rep
+}
+
 /// Auteur et numéro d'un événement, pour les logs, sans rien lire d'autre.
 fn auteur_seq(charge: &str) -> (String, String) {
     let ev: Value = serde_json::from_str(charge).unwrap_or_default();
@@ -270,9 +319,13 @@ fn annoncer_rattachement(j: &Journal) {
     }
     match (j.entreprise().ok().flatten(), code.is_empty()) {
         (Some(_), _) => log(format_args!("nœud rattaché à son entreprise")),
+        // Le code de rattachement est le seul secret écrit dans les logs : il ne
+        // sert que 10 min, à celui qui a la main sur la machine (ADR 0010).
         (None, true) => log(format_args!(
-            "nœud vierge : ouvre sa page et scanne le QR depuis l'appli dans les 10 min \
-             (ou mets un code d'invitation « nœud » dans POINTAGE_INVITATION)"
+            "nœud vierge : code de rattachement {}, valable 10 min. Ouvre la page du nœud, \
+             saisis ce code puis scanne le QR depuis l'appli \
+             (ou mets un code d'invitation « nœud » dans POINTAGE_INVITATION)",
+            console_api::code_rattachement()
         )),
         (None, false) => log(format_args!(
             "nœud vierge : invitation configurée, en attente de la genèse de l'entreprise"
@@ -314,7 +367,7 @@ async fn qr(
         .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "authentification manquante"))?;
     e.lock()
         .await
-        .authentifier(auth, "POST /api/qr")
+        .authentifier_une_fois(auth, "POST /api/qr")
         .map_err(|x| err(StatusCode::UNAUTHORIZED, x))?;
     if d.texte.len() > 300 {
         return Err(err(StatusCode::BAD_REQUEST, "texte trop long"));
@@ -410,11 +463,12 @@ async fn lire(
         .get("x-pointage-auth")
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "authentification manquante"))?;
-    j.authentifier(auth, "GET /api/evenements").map_err(|x| {
-        let appareil = court(auth.split('.').next().unwrap_or(""));
-        log(format_args!("lecture refusée appareil={appareil} : {x}"));
-        err(StatusCode::UNAUTHORIZED, x)
-    })?;
+    j.authentifier_une_fois(auth, "GET /api/evenements")
+        .map_err(|x| {
+            let appareil = court(auth.split('.').next().unwrap_or(""));
+            log(format_args!("lecture refusée appareil={appareil} : {x}"));
+            err(StatusCode::UNAUTHORIZED, x)
+        })?;
     let depuis = q.depuis.unwrap_or(0);
     // Un appareil récent demande les messages des chantiers clôturés en maillons (ADR 0012).
     let evs = if q.differer == Some(1) {
@@ -440,7 +494,7 @@ async fn lire_canal(
         .get("x-pointage-auth")
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "authentification manquante"))?;
-    j.authentifier(auth, &format!("GET /api/evenements/canal/{canal}"))
+    j.authentifier_une_fois(auth, &format!("GET /api/evenements/canal/{canal}"))
         .map_err(|x| err(StatusCode::UNAUTHORIZED, x))?;
     let evs = j
         .messages_du_canal(&canal)
@@ -468,7 +522,7 @@ async fn acces_fichier(
         .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "authentification manquante"))?;
     e.lock()
         .await
-        .authentifier(auth, &format!("{methode} /api/fichiers/{hash}"))
+        .authentifier_une_fois(auth, &format!("{methode} /api/fichiers/{hash}"))
         .map_err(|x| err(StatusCode::UNAUTHORIZED, x))?;
     let dossier = DOSSIER_FICHIERS
         .get()
@@ -521,7 +575,7 @@ async fn fichiers_manquants(State(e): State<Etat>, h: HeaderMap) -> Result<Json<
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| err(StatusCode::UNAUTHORIZED, "authentification manquante"))?;
     let j = e.lock().await;
-    j.authentifier(auth, "GET /api/fichiers/manquants")
+    j.authentifier_une_fois(auth, "GET /api/fichiers/manquants")
         .map_err(|x| err(StatusCode::UNAUTHORIZED, x))?;
     let cites = j
         .fichiers_cites()

@@ -428,9 +428,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
      * à notre propre nœud. Refuse un QR qui ne vient pas du nœud de l'entreprise.
      */
     fun ouvrirConsole(defi: DefiConsole, fini: () -> Unit) = lancer {
-        val base = noeud ?: throw IllegalStateException("Aucun nœud réglé : la console est servie par le nœud.")
-        val cleNoeud = withContext(Dispatchers.IO) { appareil.membres() }.filter { it.role == "noeud" }.map { it.cle }
-        if (cleNoeud.none { it.startsWith(defi.debutCle) }) throw IllegalStateException("Ce code ne vient pas du nœud de ton entreprise.")
+        val base = noeudDuDefi(defi)
         val chemin = "/api/console/defi/${defi.defi}/accepter"
         withContext(Dispatchers.IO) {
             try {
@@ -446,7 +444,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
      * Rattache un nœud vierge par QR (ADR 0010) : crée une invitation « noeud », remet
      * au nœud tout le journal avec le code, puis règle son adresse dans l'appli.
      */
-    fun rattacherNoeud(origine: String, fini: () -> Unit) = lancer {
+    fun rattacherNoeud(origine: String, codeNoeud: String, fini: () -> Unit) = lancer {
         val code = nouveauCode()
         val corps = JSONObject().put("code_hash", empreinteCode(code)).put("role", "noeud")
             .put("expire", System.currentTimeMillis() + RATTACHEMENT_VALIDITE_MS)
@@ -457,7 +455,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
             appareil.emettre("invitation", corps.toString())
             val lot = org.json.JSONArray()
             appareil.journalComplet().forEach { lot.put(JSONObject().put("charge", it.charge).put("sig", it.sig)) }
-            val envoi = JSONObject().put("code", code).put("lot", lot).toString()
+            val envoi = JSONObject().put("code", code).put("code_noeud", codeNoeud).put("lot", lot).toString()
             val reponse = try {
                 Reseau(origine).post("/api/rattacher", envoi)
             } catch (e: java.io.IOException) {
@@ -467,6 +465,30 @@ class Etat(app: Application) : AndroidViewModel(app) {
             for (i in 0 until acquis.length()) acquis.optJSONObject(i)?.optString("hash")?.let { appareil.confirmer(it) }
         }
         withContext(Dispatchers.Main) { reglerNoeud(origine); fini() }
+    }
+
+    /** Nœud de l'entreprise, à condition que le QR scanné vienne bien de lui. */
+    private suspend fun noeudDuDefi(defi: DefiConsole): String {
+        val base = noeud ?: throw IllegalStateException("Aucun nœud réglé : la console est servie par le nœud.")
+        val cleNoeud = withContext(Dispatchers.IO) { appareil.membres() }.filter { it.role == "noeud" }.map { it.cle }
+        if (cleNoeud.none { it.startsWith(defi.debutCle) }) throw IllegalStateException("Ce code ne vient pas du nœud de ton entreprise.")
+        return base
+    }
+
+    /** Qui a demandé la connexion à la console (navigateur, âge, adresse si connue), avant d'ouvrir. */
+    fun lireProvenance(defi: DefiConsole, recu: (ProvenanceConsole) -> Unit, echec: () -> Unit) = lancer {
+        val base = noeudDuDefi(defi)
+        val chemin = "/api/console/defi/${defi.defi}"
+        val p = withContext(Dispatchers.IO) {
+            try {
+                JSONObject(Reseau(base).get(chemin, mapOf("x-pointage-auth" to appareil.enteteAuth("GET $chemin"))))
+            } catch (e: java.io.IOException) {
+                withContext(Dispatchers.Main) { echec() }
+                throw java.io.IOException(erreurNoeud(e.message), e)
+            }
+        }
+        val ip = p.optString("ip").takeIf { !p.isNull("ip") && it.isNotBlank() }
+        withContext(Dispatchers.Main) { recu(ProvenanceConsole(p.optString("appareil", "Navigateur inconnu"), ip, p.optLong("age_ms"))) }
     }
 
     /** Invitation « noeud » : seul le code est utile, il va dans POINTAGE_INVITATION du nœud. */

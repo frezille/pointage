@@ -72,14 +72,23 @@ async function nouveauDefi() {
   rendre();
 }
 
-/** Nœud vierge (ADR 0010) : QR de rattachement, valable 10 min après le démarrage. */
+/** Code de rattachement saisi, lu dans les logs du nœud (ADR 0010). */
+let codeNoeud = "";
+
+/** Nœud vierge (ADR 0010) : QR de rattachement, valable 10 min après le démarrage, une fois le code saisi. */
 async function vierge() {
   try {
-    const r = await fetch("/api/console/rattachement?origine=" + encodeURIComponent(location.origin));
+    const code = codeNoeud ? "&code=" + encodeURIComponent(codeNoeud) : "";
+    const r = await fetch("/api/console/rattachement?origine=" + encodeURIComponent(location.origin) + code);
     const c = await r.json();
-    if (r.status === 409) { connexion = null; return; }
+    if (r.status === 409) { connexion = null; codeNoeud = ""; return; }
+    if (r.status === 403 && codeNoeud) {
+      codeNoeud = "";
+      connexion = { vierge: true, ouvert: true, attendCode: true, erreurCode: c.erreur, reste: connexion?.reste || 0 };
+      return rendre();
+    }
     if (!r.ok) throw new Error(c.erreur || "nœud injoignable");
-    connexion = { vierge: true, ouvert: c.ouvert, qr: c.qr_svg, reste: c.reste_ms, expire: 0 };
+    connexion = { vierge: true, ouvert: c.ouvert, attendCode: !!c.code_requis, qr: c.qr_svg, reste: c.reste_ms, expire: 0 };
   } catch (e) {
     connexion = { erreur: e.message };
   }
@@ -94,7 +103,7 @@ let codesAffiches = 0;
 
 /** Attend le scan : le nœud répond 202 tant que le téléphone n'a pas signé. Rien quand l'onglet est caché. */
 async function attendreScan() {
-  if (D || document.visibilityState !== "visible" || connexion?.enPause) return;
+  if (D || document.visibilityState !== "visible" || connexion?.enPause || connexion?.attendCode) return;
   const perime = !connexion || connexion.erreur || connexion.vierge || Date.now() > connexion.expire;
   if (perime && connexion?.defi && ++codesAffiches >= CODES_MAX) {
     connexion = { enPause: true, entreprise: connexion.entreprise };
@@ -161,9 +170,15 @@ function ecranRattachement(c) {
       <p>Le rattachement par QR n'est possible que dans les 10 min après le démarrage du nœud.</p>
       <ol><li>Redémarre le nœud</li><li>Recharge cette page</li><li>Scanne le code depuis l'appli</li></ol>
       <small>Autre voie : un code d'invitation « nœud » dans POINTAGE_INVITATION.</small></div></div></div>`;
+  const min = Math.max(1, Math.ceil(c.reste / 60000));
+  if (c.attendCode)
+    return `<div class="connex"><div class="bloc"><div><h2>Rattacher ce nœud</h2>
+      <ol><li>Saisis le code du nœud</li><li>Scanne le QR depuis l'appli</li></ol>
+      <form class="code" data-form="code-noeud"><input class="champ" id="code-noeud" placeholder="Code du nœud" maxlength="6" autocomplete="off" spellcheck="false" autofocus><button class="btn3 or">Continuer</button></form>
+      <small>${c.erreurCode ? esc(c.erreurCode[0].toUpperCase() + c.erreurCode.slice(1)) + ". " : ""}Le code est dans les logs du nœud : docker logs pointage. Valable encore ${min} min.</small></div></div></div>`;
   return `<div class="connex"><div class="bloc"><div><h2>Rattacher ce nœud</h2>
     <ol><li>Ouvre Pointage sur le téléphone d'un responsable</li><li>Réglages, puis <b>Scanner le code du nœud</b></li><li>Vérifie l'adresse affichée, puis confirme</li></ol>
-    <small>Le nœud recevra tout le journal de l'entreprise. Code valable encore ${Math.max(1, Math.ceil(c.reste / 60000))} min.</small></div>
+    <small>Le nœud recevra tout le journal de l'entreprise. Code valable encore ${min} min.</small></div>
     <div class="qr">${c.qr}</div></div></div>`;
 }
 
@@ -204,7 +219,7 @@ function gauche() {
         <span class="av ${m.role === "noeud" ? "neutre" : ""}">${esc((m.nom || "?")[0])}</span><span class="cc"><span class="l1"><span>${esc(estNoeud(m) ? "Nœud de l'entreprise" : m.nom)}</span>
         <span class="role ${m.role === "responsable" ? "resp" : ""}">${ROLES[m.role] || esc(m.role)}</span></span>
         <span class="l2"><span>${m.retrait ? "retiré le " + dateCourte(m.retrait.le) : m.role === "noeud" ? "Archive et relais" : "vu " + ilYa(m.dernier)}</span></span></span></button>`).join("")}
-      <p class="note" style="padding:14px 12px">Inviter, changer un rôle et retirer un membre se font depuis un téléphone de responsable : ce sont des actes signés.</p></div></section>`;
+      <p class="note note-bloc">Inviter, changer un rôle et retirer un membre se font depuis un téléphone de responsable : ce sont des actes signés.</p></div></section>`;
   return "";
 }
 
@@ -287,7 +302,7 @@ function heures() {
       <span class="esp"></span><button class="btn3 or" data-act="csv" data-du="${du}" data-au="${au}">Exporter CSV</button></div>
     <div class="scroll"><table><thead><tr><th>Membre</th>${ent}<th class="tt">Total</th></tr></thead><tbody>${lignes}
       <tr><td>Équipe</td>${tot.map((t) => `<td>${O.hmc(t) || "–"}</td>`).join("")}<td class="tt">${O.hmc(tot.reduce((a, b) => a + b, 0)) || "–"}</td></tr></tbody></table></div>
-    <p class="note" style="margin-top:12px">Temps sur site calculé par le nœud depuis les pointages signés. <span class="cor"></span> pointage corrigé, l'original reste dans le journal. Trajets et pauses dans l'export.</p></div></section>`;
+    <p class="note note-sous">Temps sur site calculé par le nœud depuis les pointages signés. <span class="cor"></span> pointage corrigé, l'original reste dans le journal. Trajets et pauses dans l'export.</p></div></section>`;
 }
 
 function panneau() {
@@ -298,7 +313,7 @@ function panneau() {
   const js = journeesPeriode(c.du, c.au).filter((j) => j.auteur === cle);
   const quand = st.per === "semaine" ? `${jourCourt(c.d)} ${MOIS[c.d.getMonth()]}` : `du ${c.d.getDate()} au ${O.date(c.au).getDate()} ${MOIS[c.d.getMonth()]}`;
   return `<aside class="pan"><div class="cob"><button class="ib" data-act="fermer" aria-label="Fermer">${P.fermer}</button>
-    <div class="t"><b>${esc(nom(cle))} · ${quand}</b><small style="color:var(--gris)">${js.length} pointage${js.length > 1 ? "s" : ""}</small></div></div>
+    <div class="t"><b>${esc(nom(cle))} · ${quand}</b><small class="discret">${js.length} pointage${js.length > 1 ? "s" : ""}</small></div></div>
     <div class="form">${js.map((j) => {
       const ch = chantier(j.canal), ev = D.evenements.find((e) => e.hash === j.hash);
       return `<div class="lab">${esc(O.jourLisible(j.jour))} · ${esc(ch?.client || "?")}</div>
@@ -332,7 +347,7 @@ function noeud() {
   if (!E) return `<section class="main">${cob("Nœud", esc(D.entreprise), qui(), false)}<div class="vide">Chargement…</div></section>`;
   const i = E.integrite;
   return `<section class="main">${cob("Nœud", esc(D.entreprise), qui(), false)}<div class="fiche">
-    <div class="etatn"><div><b style="color:${i.ok ? "var(--vert)" : "#D93025"}">${i.ok ? "Intègre" : "Incohérent"}</b><small>${i.ok ? "journal revérifié à l'instant" : esc(i.erreur)}</small></div>
+    <div class="etatn"><div><b class="${i.ok ? "integre" : "incoherent"}">${i.ok ? "Intègre" : "Incohérent"}</b><small>${i.ok ? "journal revérifié à l'instant" : esc(i.erreur)}</small></div>
       <div><b>${D.evenements.length}</b><small>événements</small></div><div><b>${octets(E.journal_octets)}</b><small>journal</small></div>
       <div><b>${octets(E.fichiers.octets)}</b><small>${E.fichiers.nombre} photo${E.fichiers.nombre > 1 ? "s" : ""}</small></div></div>
     <div class="lab">Appareils</div><div class="carte">${membres().filter((m) => !m.retrait).map((m) => `<div class="kv"><span>${esc(m.nom)}</span><span>${ilYa(m.dernier)}</span></div>`).join("")}</div>
@@ -414,6 +429,12 @@ app.addEventListener("input", (ev) => {
   const n = document.getElementById("rech");
   n.focus();
   n.setSelectionRange(p, p);
+});
+app.addEventListener("submit", (ev) => {
+  if (ev.target.dataset.form !== "code-noeud") return;
+  ev.preventDefault();
+  codeNoeud = document.getElementById("code-noeud").value.trim().toUpperCase();
+  if (codeNoeud) vierge();
 });
 app.addEventListener("change", (ev) => { if (ev.target.id === "fch") { st.ch = ev.target.value; st.sel = null; rendre(); } });
 document.addEventListener("keydown", (ev) => { if (ev.key === "Escape" && st.sel) fermerDetail(); });

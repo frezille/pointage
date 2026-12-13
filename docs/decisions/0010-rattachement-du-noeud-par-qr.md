@@ -36,3 +36,14 @@ Constat de l'audit de sécurité : un faux QR « Rattacher ce nœud », scanné 
 Alternative écartée : mettre l'empreinte de la clé du nœud dans le QR et la faire comparer. Celui qui fabrique un faux QR y met l'empreinte de son propre serveur, ce qui ne prouve rien.
 
 Reste ouvert : un nœud pirate déjà membre ne peut pas encore être exclu (exclusion d'un membre, ADR à venir).
+
+## Amendement du 2026-12-13 : code de rattachement lu dans les logs
+
+Constat de l'audit de sécurité : pendant la fenêtre, n'importe qui atteignant la page d'un nœud vierge pouvait le rattacher à sa propre entreprise (risque accepté plus haut). Validé par l'utilisateur sur maquette, ce point revient sur l'alternative écartée du code dans les logs : la saisie se fait dans la page du nœud, pas dans l'appli.
+
+1. Au démarrage, un nœud vierge tire un code de 6 caractères (alphabet de 32 signes sans 0, O, 1 ni I) et l'écrit dans ses logs. Il n'est écrit nulle part ailleurs.
+2. La page du nœud demande ce code avant d'afficher le QR (`GET /api/console/rattachement?origine=…&code=…`, `code_requis` tant qu'il manque).
+3. Le QR passe en version 2 : `pointage-noeud:2:<code>:<origine>`. Le téléphone renvoie le code dans `POST /api/rattacher` (`code_noeud`), qui le vérifie avant toute adoption. Le téléphone refuse les QR de version 1.
+4. Cinq codes faux, par la page ou par la route, ferment la fenêtre jusqu'au redémarrage.
+
+Alternative écartée : un code saisi dans l'appli au lieu de la page. Le QR le transporte déjà, sans saisie sur le téléphone.

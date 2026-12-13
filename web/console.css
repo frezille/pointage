@@ -133,3 +133,12 @@ tr:last-child td{border-bottom:0;font-weight:700}
  .rapport .msg{margin:3pt 0}.rapport .msg b{font-weight:600}
  .rapport img{max-width:45%;margin:4pt;page-break-inside:avoid}
 }
+/* Anciennement en ligne : la CSP du nœud refuse les styles en ligne. */
+.note.note-bloc{padding:14px 12px}
+.note.note-sous{margin-top:12px}
+small.discret{color:var(--gris)}
+.etatn b.integre{color:var(--vert)}
+.etatn b.incoherent{color:#D93025}
+.connex .code{display:flex;gap:10px;margin-top:16px;max-width:380px}
+.connex .code .champ{letter-spacing:4px;font-weight:600;text-transform:uppercase}
+.connex .code .champ::placeholder{letter-spacing:normal;text-transform:none;font-weight:400}

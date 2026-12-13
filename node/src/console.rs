@@ -27,6 +27,49 @@ struct Defi {
     expire: i64,
     /// Clé de l'appareil qui a signé le défi.
     accepte_par: Option<String>,
+    /// Ce que le téléphone montre avant « Ouvrir » : qui a demandé, et quand.
+    provenance: Provenance,
+}
+
+/// Navigateur qui a demandé un défi, montré sur le téléphone avant d'ouvrir la
+/// console : un QR relayé depuis la page d'un autre se voit ainsi.
+#[derive(Clone, Default)]
+pub struct Provenance {
+    pub appareil: String,
+    /// Adresse du client, seulement si le proxy la transmet (POINTAGE_ENTETE_IP).
+    pub ip: Option<String>,
+    pub cree: i64,
+}
+
+/// « Chrome sous Windows » à partir du User-Agent ; jamais la chaîne brute.
+pub fn appareil_du_navigateur(ua: &str) -> String {
+    let navigateur = [
+        ("Edg/", "Edge"),
+        ("OPR/", "Opera"),
+        ("SamsungBrowser/", "Samsung Internet"),
+        ("Firefox/", "Firefox"),
+        ("Chrome/", "Chrome"),
+        ("Safari/", "Safari"),
+    ]
+    .iter()
+    .find(|(m, _)| ua.contains(m))
+    .map_or("Navigateur inconnu", |(_, n)| n);
+    let systeme = [
+        ("Android", "Android"),
+        ("iPhone", "iOS"),
+        ("iPad", "iOS"),
+        ("Windows", "Windows"),
+        ("CrOS", "ChromeOS"),
+        ("Mac OS X", "macOS"),
+        ("Linux", "Linux"),
+    ]
+    .iter()
+    .find(|(m, _)| ua.contains(m))
+    .map(|(_, s)| *s);
+    match systeme {
+        Some(s) => format!("{navigateur} sous {s}"),
+        None => navigateur.to_string(),
+    }
 }
 
 pub struct Session {
@@ -65,7 +108,16 @@ impl Sessions {
     /// Nouveau défi : renvoie (défi, secret). Le défi va dans le QR, le secret
     /// reste dans le navigateur : quelqu'un qui photographie l'écran ne peut
     /// pas récupérer la session à sa place.
+    #[cfg(test)]
     pub fn nouveau_defi(&mut self, maintenant: i64) -> Result<(String, String), String> {
+        self.nouveau_defi_de(maintenant, Provenance::default())
+    }
+
+    pub fn nouveau_defi_de(
+        &mut self,
+        maintenant: i64,
+        provenance: Provenance,
+    ) -> Result<(String, String), String> {
         self.purger(maintenant);
         if self.defis.len() >= DEFIS_MAX {
             return Err("trop de connexions en attente, réessaie dans une minute".into());
@@ -78,9 +130,22 @@ impl Sessions {
                 secret_hash: sha256_hex(secret.as_bytes()),
                 expire: maintenant + DUREE_DEFI_MS,
                 accepte_par: None,
+                provenance: Provenance {
+                    cree: maintenant,
+                    ..provenance
+                },
             },
         );
         Ok((defi, secret))
+    }
+
+    /// Provenance d'un défi encore valable et pas encore signé.
+    pub fn provenance(&mut self, defi: &str, maintenant: i64) -> Option<Provenance> {
+        self.purger(maintenant);
+        self.defis
+            .get(defi)
+            .filter(|d| d.accepte_par.is_none())
+            .map(|d| d.provenance.clone())
     }
 
     /// Un responsable a signé le défi depuis son téléphone. Le rôle est vérifié
@@ -213,9 +278,73 @@ pub fn origine_valide(o: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || ".-:[]".contains(c))
 }
 
-/// Texte du QR de rattachement d'un nœud vierge.
-pub fn texte_qr_rattachement(origine: &str) -> String {
-    format!("pointage-noeud:1:{origine}")
+/// Texte du QR de rattachement d'un nœud vierge : le code y voyage, pour que le
+/// téléphone le rende au nœud avec le journal (version 2, amendement de l'ADR 0010).
+pub fn texte_qr_rattachement(code: &str, origine: &str) -> String {
+    format!("pointage-noeud:2:{code}:{origine}")
+}
+
+/// Alphabet du code de rattachement : 32 signes sans 0, O, 1 ni I, lisibles dans
+/// un terminal ; 32 divise 256, donc aucun signe n'est favorisé.
+const ALPHABET_CODE: &[u8; 32] = b"23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
+/// Codes faux tolérés avant de fermer la fenêtre de rattachement.
+pub const ESSAIS_RATTACHEMENT: u32 = 5;
+
+/// Code que le nœud vierge écrit dans ses logs au démarrage. Sans lui, la première
+/// personne qui atteint la page pendant la fenêtre pourrait prendre le nœud.
+pub struct CodeRattachement {
+    code: String,
+    echecs: u32,
+}
+
+impl CodeRattachement {
+    pub fn nouveau() -> Self {
+        let mut b = [0u8; 6];
+        use std::io::Read;
+        std::fs::File::open("/dev/urandom")
+            .and_then(|mut f| f.read_exact(&mut b))
+            .expect("/dev/urandom");
+        Self::depuis(
+            b.iter()
+                .map(|x| ALPHABET_CODE[(x % 32) as usize] as char)
+                .collect(),
+        )
+    }
+
+    fn depuis(code: String) -> Self {
+        Self { code, echecs: 0 }
+    }
+
+    pub fn code(&self) -> &str {
+        &self.code
+    }
+
+    /// Trop de codes faux : la fenêtre reste fermée jusqu'au redémarrage.
+    pub fn epuise(&self) -> bool {
+        self.echecs >= ESSAIS_RATTACHEMENT
+    }
+
+    pub fn verifier(&mut self, propose: &str) -> Result<(), &'static str> {
+        if self.epuise() {
+            return Err("trop de codes faux : redémarre le nœud");
+        }
+        let propose = propose.trim().to_ascii_uppercase();
+        let egal = propose.len() == self.code.len()
+            && propose
+                .bytes()
+                .zip(self.code.bytes())
+                .fold(0u8, |acc, (a, b)| acc | (a ^ b))
+                == 0;
+        if egal {
+            return Ok(());
+        }
+        self.echecs += 1;
+        Err(if self.epuise() {
+            "trop de codes faux : redémarre le nœud"
+        } else {
+            "code du nœud faux"
+        })
+    }
 }
 
 #[cfg(test)]
@@ -318,9 +447,45 @@ mod tests {
         assert!(!origine_valide("https://exemple.fr/chemin"));
         assert!(!origine_valide("https://a@exemple.fr"));
         assert!(!origine_valide("javascript:alert(1)"));
+    }
+
+    #[test]
+    fn provenance_d_un_defi() {
+        let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
+        assert_eq!(appareil_du_navigateur(ua), "Chrome sous Windows");
+        let ua = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0";
+        assert_eq!(appareil_du_navigateur(ua), "Firefox sous Linux");
+        assert_eq!(appareil_du_navigateur(""), "Navigateur inconnu");
+        let mut s = Sessions::default();
+        let p = Provenance {
+            appareil: "Firefox sous Linux".into(),
+            ip: Some("203.0.113.24".into()),
+            cree: 0,
+        };
+        let (d, _) = s.nouveau_defi_de(T, p).unwrap();
+        let vue = s.provenance(&d, T + 8_000).unwrap();
+        assert_eq!((vue.appareil.as_str(), vue.cree), ("Firefox sous Linux", T));
+        s.accepter(&d, "cle", T + 9_000).unwrap();
+        assert!(s.provenance(&d, T + 9_500).is_none(), "défi déjà signé");
+        assert!(s.provenance("inconnu", T).is_none());
+    }
+
+    #[test]
+    fn code_de_rattachement_cinq_essais() {
+        let c = CodeRattachement::nouveau();
+        assert_eq!(c.code().len(), 6);
+        assert!(c.code().bytes().all(|b| ALPHABET_CODE.contains(&b)));
+        let mut c = CodeRattachement::depuis("K7P2Q9".into());
+        assert!(c.verifier(" k7p2q9 ").is_ok(), "casse et espaces ignorés");
+        for _ in 0..4 {
+            assert_eq!(c.verifier("AAAAAA"), Err("code du nœud faux"));
+        }
+        assert!(c.verifier("AAAAAA").is_err());
+        assert!(c.epuise());
+        assert!(c.verifier("K7P2Q9").is_err(), "fermé même avec le bon code");
         assert_eq!(
-            texte_qr_rattachement("https://exemple.fr"),
-            "pointage-noeud:1:https://exemple.fr"
+            texte_qr_rattachement("K7P2Q9", "https://exemple.fr"),
+            "pointage-noeud:2:K7P2Q9:https://exemple.fr"
         );
     }
 

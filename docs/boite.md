@@ -22,7 +22,7 @@ Référence de l'ADR 0006. La boîte relaie des enveloppes qu'elle ne peut pas l
 - `nom` : 64 hexadécimaux minuscules, validés avant tout accès au stockage.
 - Erreurs : 400 (identifiant ou enveloppe invalide), 401 (jeton manquant ou refusé), 500. Message sobre `{"erreur":"..."}`.
 - `id` : 64 caractères hexadécimaux minuscules.
-- Stockage : `<donnees>/boite.sqlite` (tables `enveloppes` et `fichiers`, comptées ensemble dans le plafond POINTAGE_BOITE_MAX_MO, refus 507), en ajout seul (triggers contre UPDATE et DELETE). Ni journal, ni `noeud.cle`.
+- Stockage : `<donnees>/boite.sqlite` (tables `enveloppes` et `fichiers`, comptées ensemble dans le plafond POINTAGE_BOITE_MAX_MO, dans le quota de chaque boîte POINTAGE_BOITE_QUOTA_MO, refus 507 ; au-delà de POINTAGE_BOITE_MAX boîtes, un dépôt qui en créerait une nouvelle est refusé en 507, « trop de boîtes sur ce serveur »), en ajout seul (triggers contre UPDATE et DELETE). Ni journal, ni `noeud.cle`.
 
 ## Réveils (UnifiedPush, option)
 
@@ -45,7 +45,7 @@ Après chaque dépôt d'enveloppe réussi, la boîte réveille les téléphones 
 
 ## Côté appareil
 
-`a_deposer` (événements locaux absents de la table `deposes`), `marquer_depose`, `recevoir_enveloppe` (ouvre, puis admission normale : signature, chaîne, rôle). Une enveloppe qui s'ouvre mais n'est pas admissible (elle devance son prédécesseur ou son canal) est rangée dans la table `en_attente` (ajout seul ; en attente = absente du journal) et réessayée après chaque réception réussie et chaque lot, tant qu'une passe ; une enveloppe qui ne s'ouvre pas est seulement comptée ; l'onglet Équipe affiche « N en attente ». ce qui vient de la boîte est marqué déposé. Limite connue : pas de quota par boîte.
+`a_deposer` (événements locaux absents de la table `deposes`), `marquer_depose`, `recevoir_enveloppe` (ouvre, puis admission normale : signature, chaîne, rôle). Une enveloppe qui s'ouvre mais n'est pas admissible (elle devance son prédécesseur ou son canal) est rangée dans la table `en_attente` (ajout seul ; en attente = absente du journal) et réessayée après chaque réception réussie et chaque lot, tant qu'une passe ; une enveloppe qui ne s'ouvre pas est seulement comptée ; l'onglet Équipe affiche « N en attente ». ce qui vient de la boîte est marqué déposé. Quota par boîte et nombre de boîtes : voir Stockage. Limite de débit commune au nœud et à la boîte : 300 requêtes par minute et par source (adresse du client si POINTAGE_ENTETE_IP est réglé, sinon boîte ou clé d'appareil), refus 429.
 
 ## Rotation de la clé (ADR 0014)
 

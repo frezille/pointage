@@ -25,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -36,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -48,6 +50,8 @@ import org.pointage.app.DefiConsole
 import org.pointage.app.lireDefiConsole
 import org.pointage.app.REFUS_DEJA_UN_NOEUD
 import org.pointage.app.lireRattachement
+import org.pointage.app.ProvenanceConsole
+import org.pointage.app.QrRattachement
 import org.pointage.app.Etat
 import org.pointage.app.Vue
 
@@ -66,7 +70,7 @@ fun Parametres(etat: Etat, retour: Vue) {
     }
     val responsable = etat.role == "responsable"
     var defi by remember { mutableStateOf<DefiConsole?>(null) }
-    var rattachement by remember { mutableStateOf<String?>(null) }
+    var rattachement by remember { mutableStateOf<QrRattachement?>(null) }
     var resultat by remember { mutableStateOf<String?>(null) }
     val scan = rememberLauncherForActivityResult(ScanContract()) { r ->
         r.contents?.let { t ->
@@ -141,23 +145,37 @@ fun Parametres(etat: Etat, retour: Vue) {
 /** Confirmation avant d'ouvrir la console : elle montre les données de toute l'équipe. */
 @Composable
 private fun ConfirmerConsole(etat: Etat, defi: DefiConsole, fermer: () -> Unit, ouverte: () -> Unit) {
+    var p by remember(defi) { mutableStateOf<ProvenanceConsole?>(null) }
+    LaunchedEffect(defi) { etat.lireProvenance(defi, { p = it }, fermer) }
+    val cf = couleursFil()
     AlertDialog(
         onDismissRequest = fermer,
         title = { Text("Ouvrir la console ?") },
-        text = { Text("L'ordinateur verra les heures et les fils de toute l'équipe pendant 12 h. Ne scanne que l'écran que tu as devant toi.") },
-        confirmButton = { TextButton({ fermer(); etat.ouvrirConsole(defi, ouverte) }) { Text("Ouvrir") } },
+        text = {
+            Column {
+                Column(
+                    Modifier.fillMaxWidth().padding(bottom = 10.dp)
+                        .background(cf.champ, RoundedCornerShape(12.dp)).padding(horizontal = 12.dp, vertical = 10.dp),
+                ) {
+                    Text(p?.appareil ?: "…", fontWeight = FontWeight.SemiBold)
+                    p?.let { Text(listOfNotNull("Demandé ${ilYA(it.ageMs)}", it.ip).joinToString(" · "), color = cf.gris, fontSize = 13.sp) }
+                }
+                Text("L'ordinateur verra les heures et les fils de toute l'équipe pendant 12 h. Ouvre seulement si c'est l'ordinateur devant toi.")
+            }
+        },
+        confirmButton = { TextButton({ fermer(); etat.ouvrirConsole(defi, ouverte) }, enabled = p != null) { Text("Ouvrir") } },
         dismissButton = { TextButton(fermer) { Text("Annuler") } },
     )
 }
 
 /** Confirmation avant de rattacher un nœud : il recevra tout le journal de l'entreprise. */
 @Composable
-private fun ConfirmerRattachement(etat: Etat, origine: String, fermer: () -> Unit, fait: () -> Unit) {
+private fun ConfirmerRattachement(etat: Etat, qr: QrRattachement, fermer: () -> Unit, fait: () -> Unit) {
     AlertDialog(
         onDismissRequest = fermer,
         title = { Text("Rattacher ce nœud ?") },
-        text = { Text("$origine\n\nCe nœud recevra tout le journal de l'entreprise. Vérifie que c'est bien l'adresse de ton nœud.") },
-        confirmButton = { TextButton({ fermer(); etat.rattacherNoeud(origine, fait) }) { Text("Rattacher") } },
+        text = { Text("${qr.origine}\n\nCe nœud recevra tout le journal de l'entreprise. Vérifie que c'est bien l'adresse de ton nœud.") },
+        confirmButton = { TextButton({ fermer(); etat.rattacherNoeud(qr.origine, qr.code, fait) }) { Text("Rattacher") } },
         dismissButton = { TextButton(fermer) { Text("Annuler") } },
     )
 }
@@ -220,4 +238,10 @@ fun BoutonDiscret(texte: String, modifier: Modifier = Modifier, actif: Boolean =
             disabledContainerColor = cf.champ, disabledContentColor = cf.gris)) {
         Text(texte, fontSize = 15.sp)
     }
+}
+
+/** « il y a 8 s », « il y a 2 min » : le défi vit 60 s, l'âge reste court. */
+private fun ilYA(ms: Long): String {
+    val s = (ms / 1000).coerceAtLeast(0)
+    return if (s < 60) "il y a $s s" else "il y a ${s / 60} min"
 }

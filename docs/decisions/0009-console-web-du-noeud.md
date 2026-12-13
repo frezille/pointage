@@ -32,3 +32,12 @@ La PWA de test (`web/`) était un appareil membre de plus : sa propre clé dans 
 - Le nœud doit être membre de l'entreprise : une entreprise sans nœud (boîte aux lettres seule) n'a pas de console. Le nœud ne lit pas la boîte : il ne voit que ce que les téléphones lui envoient.
 - Risque résiduel, comme toute connexion par QR : un responsable qui scanne le QR d'un écran piégé, relayé depuis le vrai nœud, ouvre une session à l'attaquant. La confirmation sur le téléphone le rappelle ; la session reste limitée à la lecture et à 12 h, et se ferme depuis l'écran « Nœud ».
 - Le nœud et l'APK se déploient ensemble pour la connexion. Les anciens pointages à 7 boutons (type `pointage`) n'apparaissent pas dans les heures de la console, comme dans l'appli.
+
+## Amendement du 2026-12-13 : provenance montrée avant d'ouvrir
+
+Constat de l'audit de sécurité : un QR de connexion relayé depuis la page d'un tiers, scanné par un responsable, ouvrait la console dans le navigateur de ce tiers. Validé par l'utilisateur sur maquette :
+
+1. À la création d'un défi, le nœud retient le navigateur et le système (déduits du User-Agent, jamais la chaîne brute) et, si `POINTAGE_ENTETE_IP` est réglé, l'adresse du client.
+2. Le téléphone les lit par `GET /api/console/defi/{defi}` (signé, réservé aux responsables, 410 si le défi a expiré ou est déjà signé) et les affiche avec l'âge de la demande avant « Ouvrir ».
+
+C'est une parade d'attention, pas une preuve : un tiers peut imiter un User-Agent. Le défi ne vit que 60 s, et l'écran « Nœud » de la console permet toujours de fermer une session.

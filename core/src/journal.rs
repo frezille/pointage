@@ -976,6 +976,19 @@ impl Journal {
     }
 
     /// Revérifie l'intégralité du journal (signatures, hash, chaînes).
+    /// Derniers rangs du journal et des maillons : change à chaque ajout. Permet
+    /// de ne revérifier le journal que s'il a bougé.
+    pub fn derniers_rangs(&self) -> Result<(i64, i64), String> {
+        self.db
+            .query_row(
+                "SELECT COALESCE((SELECT MAX(rang) FROM evenements), 0),
+                        COALESCE((SELECT MAX(rang) FROM maillons), 0)",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .map_err(|e| e.to_string())
+    }
+
     pub fn verifier_tout(&self) -> Result<usize, String> {
         let evs = self.lire_depuis(0)?;
         let vides = self.maillons_vides()?;

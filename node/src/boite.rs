@@ -101,7 +101,7 @@ impl From<ErreurBoite> for Erreur {
             | ErreurBoite::AbonnementInvalide => StatusCode::BAD_REQUEST,
             ErreurBoite::TropDAbonnements => StatusCode::TOO_MANY_REQUESTS,
             ErreurBoite::JetonRefuse => StatusCode::UNAUTHORIZED,
-            ErreurBoite::Pleine => StatusCode::INSUFFICIENT_STORAGE,
+            ErreurBoite::Pleine | ErreurBoite::TropDeBoites => StatusCode::INSUFFICIENT_STORAGE,
             ErreurBoite::Interne => StatusCode::INTERNAL_SERVER_ERROR,
         };
         Erreur(code, e.message())

@@ -371,7 +371,18 @@ impl Journal {
 
     /// En-tête X-Pointage-Auth pour une requête de lecture : voir `authentifier`.
     pub fn entete_auth(&self, quoi: &str) -> String {
-        let t = now_ms();
+        // Ed25519 est déterministe : deux requêtes identiques dans la même
+        // milliseconde auraient la même signature, et le nœud refuse un rejeu.
+        // L'horodatage est donc strictement croissant.
+        static DERNIER: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
+        let maintenant = now_ms();
+        let t = DERNIER
+            .fetch_update(
+                std::sync::atomic::Ordering::SeqCst,
+                std::sync::atomic::Ordering::SeqCst,
+                |d| Some(maintenant.max(d + 1)),
+            )
+            .map_or(maintenant, |d| maintenant.max(d + 1));
         let sig = hex::encode(self.cle.sign(format!("{quoi} {t}").as_bytes()).to_bytes());
         format!("{}.{t}.{sig}", self.cle_publique())
     }

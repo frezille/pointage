@@ -149,13 +149,21 @@ fun lireDefiConsole(texte: String): DefiConsole? {
     return DefiConsole(p[2], p[3])
 }
 
-/** QR d'un nœud vierge (ADR 0010) : pointage-noeud:1:<adresse du nœud>. */
-fun lireRattachement(texte: String): String? {
-    val adresse = texte.trim().removePrefix("pointage-noeud:1:").takeIf { it != texte.trim() } ?: return null
+/** QR d'un nœud vierge (ADR 0010) : pointage-noeud:2:<code des logs>:<adresse du nœud>. */
+data class QrRattachement(val code: String, val origine: String)
+
+/** Le code lu dans les logs voyage dans le QR et revient au nœud avec le journal. */
+fun lireRattachement(texte: String): QrRattachement? {
+    val reste = texte.trim().removePrefix("pointage-noeud:2:").takeIf { it != texte.trim() } ?: return null
+    val code = reste.substringBefore(':').takeIf { Regex("^[2-9A-HJ-NP-Z]{6}$").matches(it) } ?: return null
+    val adresse = reste.substringAfter(':')
     val ok = Regex("^https://[A-Za-z0-9.\\-:\\[\\]]+$").matches(adresse) ||
         Regex("^http://(localhost|127\\.0\\.0\\.1)(:[0-9]+)?$").matches(adresse)
-    return adresse.takeIf { ok }
+    return QrRattachement(code, adresse).takeIf { ok }
 }
+
+/** Navigateur qui a demandé la connexion à la console, lu sur le nœud avant d'ouvrir. */
+data class ProvenanceConsole(val appareil: String, val ip: String?, val ageMs: Long)
 
 /** Message lisible d'une erreur du nœud : le champ « erreur » de sa réponse JSON. */
 fun erreurNoeud(message: String?): String {
