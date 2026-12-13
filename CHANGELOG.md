@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### Corrigé (démarrage)
+- Appli Android : plantage au démarrage d'un téléphone responsable (verrou de rotation de clé utilisé par `init` avant d'être créé).
+
 ### Ajouté (sécurité : retrait d'un membre, rotation de clé)
 - Cœur : type `membre.exclusion` (ADR 0013). Un responsable retire un membre ou le nœud ; tous les pairs admettent sa chaîne jusqu'à `seq_max`, rien après, et lui refusent toute lecture (nœud, console). Tests : retrait, chaîne hors ligne admise, événements masqués au-delà de `seq_max`, cas interdits, nœud retiré.
 - Cœur : rotation de la clé de la boîte (ADR 0014) : type `boite.cle`, remise X25519 depuis les clés Ed25519 (sans nouvelle dépendance), trousseaux pour relire l'historique, adresse fixée par la clé d'époque 0, enveloppes illisibles gardées puis rouvertes. Tests : remise, trousseau, retiré qui ne lit plus la suite, nouveau venu qui remonte l'historique, admission.

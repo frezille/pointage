@@ -60,6 +60,9 @@ class Etat(app: Application) : AndroidViewModel(app) {
     var noms by mutableStateOf<Map<String, String>>(emptyMap())
         private set
 
+    /** Une seule rotation automatique de clé à la fois (ADR 0014). Déclaré avant `init`, qui l'utilise via recharger(). */
+    private val rotationEnCours = java.util.concurrent.atomic.AtomicBoolean(false)
+
     /** L'entreprise a déjà un nœud membre : un QR de rattachement est alors refusé. */
     var aUnNoeud by mutableStateOf(false)
         private set
@@ -400,7 +403,6 @@ class Etat(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    private val rotationEnCours = java.util.concurrent.atomic.AtomicBoolean(false)
 
     fun changerRole(cle: String, prenom: String, role: String, fini: () -> Unit) {
         val corps = JSONObject().put("membre", cle).put("role", role)
