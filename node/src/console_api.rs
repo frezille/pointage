@@ -210,7 +210,10 @@ async fn donnees(State(e): State<Etat>, h: HeaderMap) -> Result<Json<Value>, Err
                 .filter(|e| e["auteur"] == cle.as_str())
                 .filter_map(|e| e["recu_le"].as_i64())
                 .max();
-            json!({ "cle": cle, "nom": nom, "role": role, "depuis": depuis, "dernier": dernier })
+            let retrait = j.retrait(&cle).ok().flatten().map(
+                |(le, par, avant)| json!({ "le": le, "par": par, "role_avant": avant }),
+            );
+            json!({ "cle": cle, "nom": nom, "role": role, "depuis": depuis, "dernier": dernier, "retrait": retrait })
         })
         .collect();
     let journees: Vec<Value> = heures::journees_effectives(&evs, None)

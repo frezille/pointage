@@ -57,6 +57,7 @@ class Reseau(adresse: String, private val lectureMs: Int = 60_000) {
 
 /**
  * Lien d'invitation (ADR 0001, 0002, 0006) : https://hôte#rejoindre=CODE&e=ID&k=CLÉ&b=1&v=2
+ * Après une rotation de clé (ADR 0014) : &k=CLÉ COURANTE&n=ÉPOQUE&k0=CLÉ D'ADRESSE.
  * Tout est dans le fragment (#), que le client HTTP ne transmet jamais au serveur :
  * la clé de l'entreprise (k, base64url sans padding) ne quitte pas les téléphones.
  * b=1 : l'hôte est une boîte aux lettres, pas un nœud.
@@ -67,6 +68,9 @@ data class Invitation(
     val entreprise: String?,
     val cle: ByteArray? = null,
     val boite: Boolean = false,
+    /** Après une rotation (ADR 0014) : époque de `cle`, et clé d'époque 0 qui donne l'adresse de la boîte. */
+    val epoque: Int = 0,
+    val cleAdresse: ByteArray? = null,
 )
 
 fun cleEnBase64(cle: ByteArray): String = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(cle)
@@ -84,9 +88,10 @@ fun lireInvitation(texte: String): Invitation {
         if (u.scheme == null || u.host == null) null
         else "${u.scheme}://${u.host}${if (u.port > 0) ":${u.port}" else ""}"
     }
-    val cle = params["k"]?.let { runCatching { java.util.Base64.getUrlDecoder().decode(it) }.getOrNull() }
+    fun cle(nom: String) = params[nom]?.let { runCatching { java.util.Base64.getUrlDecoder().decode(it) }.getOrNull() }
         ?.takeIf { it.size == 32 }
-    return Invitation(noeud, params["rejoindre"] ?: "", params["e"], cle, params["b"] == "1")
+    val epoque = params["n"]?.toIntOrNull()?.takeIf { it > 0 } ?: 0
+    return Invitation(noeud, params["rejoindre"] ?: "", params["e"], cle("k"), params["b"] == "1", epoque, cle("k0"))
 }
 
 /** Client de la boîte aux lettres (ADR 0006) : dépôt et lecture d'enveloppes chiffrées. */

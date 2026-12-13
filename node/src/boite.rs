@@ -344,7 +344,7 @@ mod tests {
         let (app, d) = app().await;
         let cle = [5u8; 32];
         let (id, jt) = (id_boite(&cle), jeton_boite(&cle));
-        let env = sceller(&cle, 0, "c", "s").unwrap();
+        let env = sceller(&cle, 0, &id_boite(&cle), "c", "s").unwrap();
         let uri = format!("/boite/{id}");
         let (c, v) = appel(&app, "POST", &uri, &jt, &env).await;
         assert_eq!((c, v["rang"].as_i64().is_some()), (200, true));
@@ -375,7 +375,7 @@ mod tests {
         let (app, d, boite) = app_delai(std::time::Duration::from_millis(300)).await;
         let cle = [8u8; 32];
         let (id, jt) = (id_boite(&cle), jeton_boite(&cle));
-        let env = sceller(&cle, 0, "c", "s").unwrap();
+        let env = sceller(&cle, 0, &id_boite(&cle), "c", "s").unwrap();
         let rang = boite.deposer(&id, &jt, &env).unwrap();
         let uri = format!("/boite/{id}/attendre");
         // Nouveau rang : réponse tout de suite.
@@ -400,7 +400,7 @@ mod tests {
         let (app, d, _) = app_delai(std::time::Duration::from_secs(20)).await;
         let cle = [7u8; 32];
         let (id, jt) = (id_boite(&cle), jeton_boite(&cle));
-        let env = sceller(&cle, 0, "c", "s").unwrap();
+        let env = sceller(&cle, 0, &id_boite(&cle), "c", "s").unwrap();
         let (a, u, j) = (
             app.clone(),
             format!("/boite/{id}/attendre?depuis=0"),
@@ -623,7 +623,7 @@ mod tests {
         );
         assert_eq!(boite.abonnements_actifs(&id).unwrap().len(), 1);
 
-        let env = sceller(&cle, 0, "c", "s").unwrap();
+        let env = sceller(&cle, 0, &id_boite(&cle), "c", "s").unwrap();
         assert_eq!(
             appel(&app, "POST", &format!("/boite/{id}"), &jt, &env)
                 .await

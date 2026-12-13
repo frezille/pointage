@@ -45,4 +45,13 @@ Après chaque dépôt d'enveloppe réussi, la boîte réveille les téléphones 
 
 ## Côté appareil
 
-`a_deposer` (événements locaux absents de la table `deposes`), `marquer_depose`, `recevoir_enveloppe` (ouvre, puis admission normale : signature, chaîne, rôle). Une enveloppe qui s'ouvre mais n'est pas admissible (elle devance son prédécesseur ou son canal) est rangée dans la table `en_attente` (ajout seul ; en attente = absente du journal) et réessayée après chaque réception réussie et chaque lot, tant qu'une passe ; une enveloppe qui ne s'ouvre pas est seulement comptée ; l'onglet Équipe affiche « N en attente ». ce qui vient de la boîte est marqué déposé. Limites connues : pas de quota par boîte ; la rotation de clé (époque suivante) n'est pas encore implémentée.
+`a_deposer` (événements locaux absents de la table `deposes`), `marquer_depose`, `recevoir_enveloppe` (ouvre, puis admission normale : signature, chaîne, rôle). Une enveloppe qui s'ouvre mais n'est pas admissible (elle devance son prédécesseur ou son canal) est rangée dans la table `en_attente` (ajout seul ; en attente = absente du journal) et réessayée après chaque réception réussie et chaque lot, tant qu'une passe ; une enveloppe qui ne s'ouvre pas est seulement comptée ; l'onglet Équipe affiche « N en attente ». ce qui vient de la boîte est marqué déposé. Limite connue : pas de quota par boîte.
+
+## Rotation de la clé (ADR 0014)
+
+- Époques : table `cles(epoque, cle)` ; une seconde clé pour une même époque (rotation concurrente) va dans `cles_concurrentes`. On ouvre une enveloppe avec toutes les clés de son époque.
+- Adresse : identifiant, jeton et noms de fichiers dérivent de la clé d'époque 0, quelle que soit l'époque courante.
+- `tourner_cle` (responsable) : 32 octets aléatoires, remis à chaque responsable et technicien en place par `boite.cle`. Remise : hex(éphémère X25519 32 | nonce 24 | XChaCha20-Poly1305), clé = SHA-256("pointage-cle-v1" || éphémère || destinataire || secret partagé), clé du destinataire = sa clé Ed25519 convertie en Montgomery.
+- Scellement : clé de la dernière rotation qui précède l'événement dans le journal de l'appareil (donc `boite.cle` avec la clé d'avant).
+- Trousseau : enveloppe d'époque n dont le clair est `{"trousseau": n-1, "cle": "<hex>"}`, déposée par l'auteur de la rotation (identifiant de dépôt `trousseau-<n>-<hash>`). Qui a la clé courante remonte ainsi les époques.
+- Enveloppe qu'aucune clé connue n'ouvre : gardée dans `illisibles`, rouverte après chaque réception qui a ouvert quelque chose.

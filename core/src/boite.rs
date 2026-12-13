@@ -89,21 +89,108 @@ fn ouvrir_octets(cle: &[u8], aad: &[u8], enveloppe: &[u8]) -> Result<Vec<u8>, St
         .map_err(|_| "enveloppe illisible".to_string())
 }
 
-/// Chiffre un événement (charge + signature) pour la boîte de `cle`.
-pub fn sceller(cle: &[u8], epoque: u32, charge: &str, sig: &str) -> Result<Vec<u8>, String> {
+/// Chiffre un événement (charge + signature) avec la clé de son époque, pour la
+/// boîte d'identifiant `id` (dérivé de la clé d'époque 0, ADR 0014).
+pub fn sceller(
+    cle: &[u8],
+    epoque: u32,
+    id: &str,
+    charge: &str,
+    sig: &str,
+) -> Result<Vec<u8>, String> {
     let clair = json!({ "charge": charge, "sig": sig }).to_string();
-    sceller_octets(cle, epoque, id_boite(cle).as_bytes(), clair.as_bytes())
+    sceller_octets(cle, epoque, id.as_bytes(), clair.as_bytes())
 }
 
-/// Ouvre une enveloppe : renvoie (charge, signature). Ne vérifie PAS la
-/// signature : c'est l'admission du journal qui s'en charge.
-pub fn ouvrir(cle: &[u8], enveloppe: &[u8]) -> Result<(String, String), String> {
-    let clair = ouvrir_octets(cle, id_boite(cle).as_bytes(), enveloppe)?;
+/// Trousseau (ADR 0014) : la clé de l'époque précédente, scellée par celle de
+/// l'époque `epoque`. Qui détient la clé courante remonte ainsi l'historique.
+pub fn sceller_trousseau(
+    cle: &[u8],
+    epoque: u32,
+    id: &str,
+    epoque_prec: u32,
+    cle_prec: &[u8],
+) -> Result<Vec<u8>, String> {
+    let clair = json!({ "trousseau": epoque_prec, "cle": hex::encode(cle_prec) }).to_string();
+    sceller_octets(cle, epoque, id.as_bytes(), clair.as_bytes())
+}
+
+/// Contenu d'une enveloppe d'événement ou de trousseau.
+#[derive(Debug, PartialEq)]
+pub enum Contenu {
+    /// (charge, signature) d'un événement, signature PAS vérifiée : c'est
+    /// l'admission du journal qui s'en charge.
+    Evenement(String, String),
+    /// (époque, clé) d'une époque précédente.
+    Trousseau(u32, Vec<u8>),
+}
+
+/// Ouvre une enveloppe de la boîte `id` avec une clé.
+pub fn ouvrir(cle: &[u8], id: &str, enveloppe: &[u8]) -> Result<Contenu, String> {
+    let clair = ouvrir_octets(cle, id.as_bytes(), enveloppe)?;
     let v: Value = serde_json::from_slice(&clair).map_err(|_| "enveloppe mal formée")?;
+    if let (Some(e), Some(c)) = (v["trousseau"].as_u64(), v["cle"].as_str()) {
+        let c = hex::decode(c).ok().filter(|c| c.len() == 32);
+        let e = u32::try_from(e).ok();
+        return match (e, c) {
+            (Some(e), Some(c)) => Ok(Contenu::Trousseau(e, c)),
+            _ => Err("enveloppe mal formée".into()),
+        };
+    }
     match (v["charge"].as_str(), v["sig"].as_str()) {
-        (Some(c), Some(s)) => Ok((c.to_string(), s.to_string())),
+        (Some(c), Some(s)) => Ok(Contenu::Evenement(c.to_string(), s.to_string())),
         _ => Err("enveloppe mal formée".into()),
     }
+}
+
+/// Remet une clé d'époque à un membre (ADR 0014) : X25519 entre une clé
+/// éphémère et la clé Ed25519 du membre convertie en Montgomery, clé dérivée
+/// par SHA-256, puis XChaCha20-Poly1305. Rend hex(éphémère 32 | nonce 24 | chiffré).
+pub fn remettre_cle(destinataire_hex: &str, secret: &[u8]) -> Result<String, String> {
+    let dest: [u8; 32] = hex::decode(destinataire_hex)
+        .ok()
+        .and_then(|v| v.try_into().ok())
+        .ok_or("clé de membre invalide")?;
+    let dest = ed25519_dalek::VerifyingKey::from_bytes(&dest)
+        .map_err(|_| "clé de membre invalide")?
+        .to_montgomery();
+    let eph = ed25519_dalek::SigningKey::from_bytes(&aleatoire::<32>());
+    let eph_pub = eph.verifying_key().to_montgomery();
+    let partage = dest.mul_clamped(eph.to_scalar_bytes());
+    let k = cle_de_remise(&eph_pub.0, &dest.0, &partage.0);
+    let nonce = aleatoire::<24>();
+    let chiffre = chiffre(&k)?
+        .encrypt(&XNonce::from(nonce), secret)
+        .map_err(|_| "chiffrement impossible".to_string())?;
+    Ok(hex::encode([&eph_pub.0[..], &nonce, &chiffre].concat()))
+}
+
+/// Retrouve une clé remise à `moi` par `remettre_cle`.
+pub fn recuperer_cle(moi: &ed25519_dalek::SigningKey, remise_hex: &str) -> Result<Vec<u8>, String> {
+    let b = hex::decode(remise_hex).map_err(|_| "remise mal formée")?;
+    if b.len() <= 56 {
+        return Err("remise mal formée".into());
+    }
+    // Point éphémère : même type que celui de to_montgomery, champ public.
+    let mien = moi.verifying_key().to_montgomery();
+    let mut eph = mien;
+    eph.0.copy_from_slice(&b[..32]);
+    let partage = eph.mul_clamped(moi.to_scalar_bytes());
+    let k = cle_de_remise(&eph.0, &mien.0, &partage.0);
+    let nonce: [u8; 24] = b[32..56].try_into().map_err(|_| "remise mal formée")?;
+    chiffre(&k)?
+        .decrypt(&XNonce::from(nonce), &b[56..])
+        .map_err(|_| "remise illisible".to_string())
+}
+
+fn cle_de_remise(eph: &[u8; 32], dest: &[u8; 32], partage: &[u8; 32]) -> [u8; 32] {
+    Sha256::new()
+        .chain_update(b"pointage-cle-v1")
+        .chain_update(eph)
+        .chain_update(dest)
+        .chain_update(partage)
+        .finalize()
+        .into()
 }
 
 /// Nom d'un fichier dans la boîte : hex(SHA-256("pointage-fichier-v1" || clé
@@ -520,16 +607,41 @@ mod tests {
     }
 
     #[test]
+    fn cle_remise_a_un_membre_et_a_lui_seul() {
+        let moi = ed25519_dalek::SigningKey::from_bytes(&[7; 32]);
+        let autre = ed25519_dalek::SigningKey::from_bytes(&[8; 32]);
+        let r = remettre_cle(&hex::encode(moi.verifying_key().to_bytes()), &cle(3)).unwrap();
+        assert_eq!(recuperer_cle(&moi, &r).unwrap(), cle(3).to_vec());
+        assert!(recuperer_cle(&autre, &r).is_err());
+        assert!(recuperer_cle(&moi, &r[..100]).is_err());
+    }
+
+    #[test]
+    fn trousseau_aller_retour() {
+        let id = id_boite(&cle(0));
+        let e = sceller_trousseau(&cle(2), 2, &id, 1, &cle(1)).unwrap();
+        assert_eq!(epoque(&e), Some(2));
+        assert_eq!(
+            ouvrir(&cle(2), &id, &e).unwrap(),
+            Contenu::Trousseau(1, cle(1).to_vec())
+        );
+        assert!(ouvrir(&cle(1), &id, &e).is_err());
+    }
+
+    #[test]
     fn aller_retour() {
-        let e = sceller(&cle(1), 0, "{\"a\":1}", "abcd").unwrap();
+        let e = sceller(&cle(1), 0, &id_boite(&cle(1)), "{\"a\":1}", "abcd").unwrap();
         assert_eq!(e[0], 1);
         assert_eq!(epoque(&e), Some(0));
         assert_eq!(
-            ouvrir(&cle(1), &e).unwrap(),
-            ("{\"a\":1}".to_string(), "abcd".to_string())
+            ouvrir(&cle(1), &id_boite(&cle(1)), &e).unwrap(),
+            Contenu::Evenement("{\"a\":1}".to_string(), "abcd".to_string())
         );
         // Nonce aléatoire : deux scellés du même clair diffèrent.
-        assert_ne!(e, sceller(&cle(1), 0, "{\"a\":1}", "abcd").unwrap());
+        assert_ne!(
+            e,
+            sceller(&cle(1), 0, &id_boite(&cle(1)), "{\"a\":1}", "abcd").unwrap()
+        );
     }
 
     #[test]
@@ -559,20 +671,23 @@ mod tests {
 
     #[test]
     fn mauvaise_cle_refusee() {
-        let e = sceller(&cle(1), 0, "x", "y").unwrap();
-        assert!(ouvrir(&cle(2), &e).is_err());
+        let e = sceller(&cle(1), 0, &id_boite(&cle(1)), "x", "y").unwrap();
+        assert!(ouvrir(&cle(2), &id_boite(&cle(2)), &e).is_err());
     }
 
     #[test]
     fn enveloppe_alteree_refusee() {
-        let mut e = sceller(&cle(1), 0, "x", "y").unwrap();
+        let mut e = sceller(&cle(1), 0, &id_boite(&cle(1)), "x", "y").unwrap();
         let n = e.len();
         e[n - 1] ^= 1;
-        assert!(ouvrir(&cle(1), &e).is_err());
-        assert!(ouvrir(&cle(1), &e[..10]).is_err());
-        let mut v = sceller(&cle(1), 0, "x", "y").unwrap();
+        assert!(ouvrir(&cle(1), &id_boite(&cle(1)), &e).is_err());
+        assert!(ouvrir(&cle(1), &id_boite(&cle(1)), &e[..10]).is_err());
+        let mut v = sceller(&cle(1), 0, &id_boite(&cle(1)), "x", "y").unwrap();
         v[0] = 9;
-        assert!(ouvrir(&cle(1), &v).is_err(), "version inconnue");
+        assert!(
+            ouvrir(&cle(1), &id_boite(&cle(1)), &v).is_err(),
+            "version inconnue"
+        );
     }
 
     #[test]
@@ -595,7 +710,7 @@ mod tests {
         let mut e = vec![1, 0, 0, 0, 0];
         e.extend_from_slice(&nonce);
         e.extend_from_slice(&chiffre);
-        assert!(ouvrir(&c, &e).is_err());
+        assert!(ouvrir(&c, &id_boite(&c), &e).is_err());
     }
 
     #[test]
@@ -622,8 +737,8 @@ mod tests {
             vec![],
             "boîte inconnue : vide"
         );
-        let e1 = sceller(&cle(1), 0, "a", "b").unwrap();
-        let e2 = sceller(&cle(1), 0, "c", "d").unwrap();
+        let e1 = sceller(&cle(1), 0, &id_boite(&cle(1)), "a", "b").unwrap();
+        let e2 = sceller(&cle(1), 0, &id_boite(&cle(1)), "c", "d").unwrap();
         let r1 = b.deposer(&id, &jeton, &e1).unwrap();
         let r2 = b.deposer(&id, &jeton, &e2).unwrap();
         assert!(r2 > r1);
@@ -640,7 +755,7 @@ mod tests {
     fn mauvais_jeton_id_invalide_et_enveloppe_invalide_refuses() {
         let (b, d) = boite_temp();
         let (id, jeton) = (id_boite(&cle(1)), jeton_boite(&cle(1)));
-        let e = sceller(&cle(1), 0, "a", "b").unwrap();
+        let e = sceller(&cle(1), 0, &id_boite(&cle(1)), "a", "b").unwrap();
         b.deposer(&id, &jeton, &e).unwrap();
         let autre = jeton_boite(&cle(2));
         assert_eq!(b.deposer(&id, &autre, &e), Err(ErreurBoite::JetonRefuse));
@@ -672,7 +787,7 @@ mod tests {
         let (b, d) = boite_temp();
         let b = b.avec_plafond(200 * 1024);
         let (id, jeton) = (id_boite(&cle(1)), jeton_boite(&cle(1)));
-        let e = sceller(&cle(1), 0, &"x".repeat(50_000), "b").unwrap();
+        let e = sceller(&cle(1), 0, &id_boite(&cle(1)), &"x".repeat(50_000), "b").unwrap();
         let mut acceptes = 0;
         while b.deposer(&id, &jeton, &e).is_ok() {
             acceptes += 1;
@@ -688,7 +803,7 @@ mod tests {
     fn la_boite_est_en_ajout_seul_et_limite_la_lecture() {
         let (b, d) = boite_temp();
         let (id, jeton) = (id_boite(&cle(1)), jeton_boite(&cle(1)));
-        let e = sceller(&cle(1), 0, "a", "b").unwrap();
+        let e = sceller(&cle(1), 0, &id_boite(&cle(1)), "a", "b").unwrap();
         for _ in 0..LECTURE_MAX + 3 {
             b.deposer(&id, &jeton, &e).unwrap();
         }

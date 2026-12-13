@@ -64,14 +64,17 @@ const LIEUX_JOURNEE: [&str; 3] = ["atelier", "domicile", "autre"];
 
 /// Types dont ce code connaît les règles (étage 2). Tout autre type est admis
 /// sur les seules règles communes (étage 1), s'il vient d'un membre de terrain.
-/// Les types qui donnent des droits (entreprise, invitation, invitation.annulation, membre, membre.role) sont ici :
+/// Les types qui donnent ou retirent des droits (entreprise, invitation, invitation.annulation, membre,
+/// membre.role, membre.exclusion, boite.cle) sont ici :
 /// ils ne peuvent jamais passer pour un type inconnu.
-const TYPES_CONNUS: [&str; 14] = [
+const TYPES_CONNUS: [&str; 16] = [
     "entreprise",
     "invitation",
     "invitation.annulation",
     "membre",
     "membre.role",
+    "membre.exclusion",
+    "boite.cle",
     "canal.creation",
     "canal.cloture",
     "canal.reouverture",
@@ -115,8 +118,13 @@ pub struct Journal {
 }
 
 mod appareil;
+mod exclusion;
 mod maillons;
+mod rotation;
+
 pub use appareil::Reception;
+pub use exclusion::RETIRE;
+use rotation::admettre_boite_cle;
 
 /// Versions de format admises pour un nouvel événement. La v1 (entreprise et
 /// membres signés par le nœud) reste lisible par `verifier_tout`.
@@ -178,6 +186,15 @@ impl Journal {
                expire INTEGER NOT NULL, utilisee_par TEXT);
              -- Invitations annulées (ADR 0008), dérivé des événements « invitation.annulation ».
              CREATE TABLE IF NOT EXISTS invitations_annulees (code_hash TEXT PRIMARY KEY);
+             -- Membres retirés (ADR 0013), dérivé des événements « membre.exclusion » : rôle tenu
+             -- avant le retrait, et dernier numéro de sa chaîne encore admis. Ajout seul.
+             CREATE TABLE IF NOT EXISTS exclus (
+               cle TEXT PRIMARY KEY, seq_max INTEGER NOT NULL, role_avant TEXT NOT NULL,
+               le INTEGER NOT NULL, par TEXT NOT NULL);
+             CREATE TRIGGER IF NOT EXISTS exclus_pas_de_modif BEFORE UPDATE ON exclus
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
+             CREATE TRIGGER IF NOT EXISTS exclus_pas_de_suppr BEFORE DELETE ON exclus
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
              -- Le journal est en ajout seul : toute modification ou suppression est refusée.
              CREATE TRIGGER IF NOT EXISTS pas_de_modif BEFORE UPDATE ON evenements
                BEGIN SELECT RAISE(ABORT, 'journal en ajout seul'); END;
@@ -189,6 +206,16 @@ impl Journal {
              -- événements déjà déposés. Ajout seul. Jamais dans le journal d'événements.
              CREATE TABLE IF NOT EXISTS cles (epoque INTEGER PRIMARY KEY, cle BLOB NOT NULL);
              CREATE TABLE IF NOT EXISTS deposes (hash TEXT PRIMARY KEY);
+             -- Rotation de la clé (ADR 0014) : clés d'une époque déjà prise par une autre
+             -- (rotations concurrentes), gardées pour ouvrir. Ajout seul.
+             CREATE TABLE IF NOT EXISTS cles_concurrentes (cle BLOB PRIMARY KEY, epoque INTEGER NOT NULL);
+             CREATE TRIGGER IF NOT EXISTS concurrentes_pas_de_modif BEFORE UPDATE ON cles_concurrentes
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
+             CREATE TRIGGER IF NOT EXISTS concurrentes_pas_de_suppr BEFORE DELETE ON cles_concurrentes
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
+             -- Enveloppes qu'aucune clé connue n'ouvre encore (époque pas encore reçue).
+             -- Simple tampon : une enveloppe ouverte en sort, le journal reste la référence.
+             CREATE TABLE IF NOT EXISTS illisibles (hash TEXT PRIMARY KEY, octets BLOB NOT NULL);
              -- Messages d'un chantier clôturé reçus sans contenu (ADR 0012), à leur rang
              -- réservé. Ajout seul : un maillon est comblé quand son hash est au journal.
              CREATE TABLE IF NOT EXISTS maillons (
@@ -400,7 +427,11 @@ impl Journal {
             ));
         }
 
-        let role = self.role(auteur)?;
+        let mut role = self.role(auteur)?;
+        // Un membre retiré garde son ancien rôle pour sa chaîne jusqu'à seq_max (ADR 0013).
+        if role.as_deref() == Some(RETIRE) {
+            role = Some(self.role_avant_retrait(auteur, seq)?);
+        }
         let genese = type_ == "entreprise" && self.entreprise()?.is_none();
         let adhesion = type_ == "membre" && role.is_none();
         if role.is_none() && !genese && !adhesion {
@@ -522,6 +553,8 @@ impl Journal {
                 self.admettre_annulation_d_invitation(corps)?
             }
             "membre.role" if ctx.responsable => self.admettre_changement_de_role(corps)?,
+            "membre.exclusion" if ctx.responsable => self.admettre_exclusion(ctx.auteur, corps)?,
+            "boite.cle" if ctx.responsable => admettre_boite_cle(corps)?,
             "canal.creation" if ctx.responsable => {
                 if corps["client"].as_str().unwrap_or("").trim().is_empty() {
                     return Err("canal : client requis".into());
@@ -662,6 +695,9 @@ impl Journal {
             .ok_or("rôle : membre inconnu")?;
         if actuel == "noeud" {
             return Err("rôle : le nœud n'a pas de rôle à changer".into());
+        }
+        if actuel == RETIRE {
+            return Err("rôle : membre retiré".into());
         }
         if actuel == nouveau {
             return Err(format!("rôle : déjà {nouveau}"));
@@ -840,6 +876,8 @@ impl Journal {
                 params![corps["code_hash"].as_str()],
             ),
             // Le rôle effectif d'un membre est celui de son dernier changement admis.
+            "membre.exclusion" => self.indexer_exclusion(auteur, corps, recu_le),
+            "boite.cle" => self.indexer_boite_cle(corps).map(|_| 0),
             "membre.role" => self.db.execute(
                 "UPDATE membres SET role=?1 WHERE cle=?2",
                 params![corps["role"].as_str(), corps["membre"].as_str()],
@@ -874,8 +912,12 @@ impl Journal {
             );
         }
         verifier_sig(cle, format!("{quoi} {t}").as_bytes(), sig)?;
-        if cle != self.cle_publique() && self.role(cle)?.is_none() {
-            return Err("pas membre".into());
+        if cle != self.cle_publique() {
+            match self.role(cle)?.as_deref() {
+                None => return Err("pas membre".into()),
+                Some(RETIRE) => return Err("membre retiré de l'équipe".into()),
+                Some(_) => {}
+            }
         }
         Ok(cle.to_string())
     }
@@ -1149,7 +1191,7 @@ pub(crate) mod tests {
 
     /// Responsable (seq suivant 3), technicien inscrit (seq suivant 1) : clés et chaînes.
     #[allow(clippy::type_complexity)]
-    fn equipe_de_deux() -> (
+    pub(crate) fn equipe_de_deux() -> (
         Journal,
         std::path::PathBuf,
         (SigningKey, String, String),

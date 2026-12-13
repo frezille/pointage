@@ -46,6 +46,7 @@ import com.journeyapps.barcodescanner.ScanOptions
 import org.pointage.app.Arriere
 import org.pointage.app.DefiConsole
 import org.pointage.app.lireDefiConsole
+import org.pointage.app.REFUS_DEJA_UN_NOEUD
 import org.pointage.app.lireRattachement
 import org.pointage.app.Etat
 import org.pointage.app.Vue
@@ -72,6 +73,10 @@ fun Parametres(etat: Etat, retour: Vue) {
             defi = lireDefiConsole(t)
             rattachement = lireRattachement(t)
             if (defi == null && rattachement == null) etat.message = "Ce code n'est pas celui d'un nœud Pointage."
+            if (rattachement != null && etat.aUnNoeud) {
+                rattachement = null
+                etat.message = REFUS_DEJA_UN_NOEUD
+            }
         }
     }
     Scaffold(

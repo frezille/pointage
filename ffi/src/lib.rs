@@ -66,6 +66,10 @@ pub struct Membre {
     pub role: String,
     /// Date d'adhésion, ms depuis 1970.
     pub depuis: i64,
+    /// Date du retrait (ADR 0013), si le membre a été retiré.
+    pub retire_le: Option<i64>,
+    /// Rôle tenu avant le retrait (« noeud » pour un nœud retiré).
+    pub role_avant: Option<String>,
 }
 
 #[derive(uniffi::Record)]
@@ -233,12 +237,12 @@ impl Appareil {
 
     /// Identifiant de la boîte aux lettres de l'entreprise (vide sans clé).
     pub fn id_boite(&self) -> R<Option<String>> {
-        Ok(self.j().cle_entreprise()?.map(|c| boite::id_boite(&c)))
+        Ok(self.j().cle_adresse()?.map(|c| boite::id_boite(&c)))
     }
 
     /// Jeton de dépôt et de lecture de la boîte (vide sans clé).
     pub fn jeton_boite(&self) -> R<Option<String>> {
-        Ok(self.j().cle_entreprise()?.map(|c| boite::jeton_boite(&c)))
+        Ok(self.j().cle_adresse()?.map(|c| boite::jeton_boite(&c)))
     }
 
     /// Événements pas encore déposés, déjà chiffrés, dans l'ordre du journal.
@@ -318,17 +322,46 @@ impl Appareil {
     }
 
     pub fn membres(&self) -> R<Vec<Membre>> {
-        Ok(self
-            .j()
-            .membres()?
-            .into_iter()
-            .map(|(cle, nom, role, depuis)| Membre {
+        let j = self.j();
+        let mut sortie = vec![];
+        for (cle, nom, role, depuis) in j.membres()? {
+            let retrait = j.retrait(&cle)?;
+            sortie.push(Membre {
+                retire_le: retrait.as_ref().map(|r| r.0),
+                role_avant: retrait.map(|r| r.2),
                 cle,
                 nom,
                 role,
                 depuis,
-            })
-            .collect())
+            });
+        }
+        Ok(sortie)
+    }
+
+    /// Dernier numéro de la chaîne d'un membre connu ici, -1 si aucun : le
+    /// `seq_max` d'un retrait (ADR 0013).
+    pub fn dernier_seq(&self, cle: String) -> R<i64> {
+        Ok(self.j().dernier_seq(&cle)?)
+    }
+
+    /// Responsable : tire et remet la clé de l'époque suivante (ADR 0014).
+    pub fn tourner_cle(&self) -> R<String> {
+        Ok(self.j().tourner_cle()?)
+    }
+
+    /// Époque de la clé courante (0 sans rotation).
+    pub fn epoque_courante(&self) -> R<u32> {
+        Ok(self.j().epoque_courante()?)
+    }
+
+    /// Clé d'époque 0, qui donne l'adresse de la boîte (lien d'invitation).
+    pub fn cle_adresse(&self) -> R<Option<Vec<u8>>> {
+        Ok(self.j().cle_adresse()?)
+    }
+
+    /// Appareil qui rejoint avec un lien d'époque > 0 : clé d'adresse et clé courante.
+    pub fn adopter_cles(&self, adresse: Vec<u8>, epoque: u32, courante: Vec<u8>) -> R<()> {
+        Ok(self.j().adopter_cles(&adresse, epoque, &courante)?)
     }
 
     /// Journées de cet appareil, corrections appliquées.

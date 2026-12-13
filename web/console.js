@@ -114,7 +114,12 @@ async function attendreScan() {
 }
 
 // ---------- données dérivées ----------
-const membres = () => D.membres.filter((m) => m.role !== "noeud");
+/** Le nœud, même retiré (ADR 0013), n'est pas une personne. */
+const estNoeud = (m) => m.role === "noeud" || m.retrait?.role_avant === "noeud";
+const membres = () => D.membres.filter((m) => !estNoeud(m));
+/** Membres en place d'abord, retirés à la fin. */
+const parRetrait = (l) => [...l].sort((a, b) => !!a.retrait - !!b.retrait);
+const ROLES = { responsable: "Responsable", technicien: "Technicien", noeud: "Nœud", retire: "Retiré" };
 const nom = (cle) => D.membres.find((m) => m.cle === cle)?.nom || "?";
 const lesChantiers = () => O.chantiers(D.evenements);
 const chantier = (id) => lesChantiers().find((c) => c.id === id);
@@ -195,11 +200,11 @@ function gauche() {
   }
   if (st.vue === "equipe")
     return `<section class="liste">${cob("Équipe", esc(D.entreprise), "", false)}<div class="defile"><div class="sect">Membres</div>
-      ${D.membres.map((m) => `<button class="ligne ${st.membre === m.cle ? "sel" : ""}" data-membre="${esc(m.cle)}">
-        <span class="av ${m.role === "noeud" ? "neutre" : ""}">${esc((m.nom || "?")[0])}</span><span class="cc"><span class="l1"><span>${esc(m.role === "noeud" ? "Nœud de l'entreprise" : m.nom)}</span>
-        <span class="role ${m.role === "responsable" ? "resp" : ""}">${{ responsable: "Responsable", technicien: "Technicien", noeud: "Nœud" }[m.role] || esc(m.role)}</span></span>
-        <span class="l2"><span>${m.role === "noeud" ? "Archive et relais" : "vu " + ilYa(m.dernier)}</span></span></span></button>`).join("")}
-      <p class="note" style="padding:14px 12px">Inviter et changer un rôle se font depuis un téléphone de responsable : ce sont des actes signés.</p></div></section>`;
+      ${parRetrait(D.membres).map((m) => `<button class="ligne ${m.retrait ? "clos" : ""} ${st.membre === m.cle ? "sel" : ""}" data-membre="${esc(m.cle)}">
+        <span class="av ${m.role === "noeud" ? "neutre" : ""}">${esc((m.nom || "?")[0])}</span><span class="cc"><span class="l1"><span>${esc(estNoeud(m) ? "Nœud de l'entreprise" : m.nom)}</span>
+        <span class="role ${m.role === "responsable" ? "resp" : ""}">${ROLES[m.role] || esc(m.role)}</span></span>
+        <span class="l2"><span>${m.retrait ? "retiré le " + dateCourte(m.retrait.le) : m.role === "noeud" ? "Archive et relais" : "vu " + ilYa(m.dernier)}</span></span></span></button>`).join("")}
+      <p class="note" style="padding:14px 12px">Inviter, changer un rôle et retirer un membre se font depuis un téléphone de responsable : ce sont des actes signés.</p></div></section>`;
   return "";
 }
 
@@ -312,11 +317,12 @@ function fiche() {
   if (!m) return `<section class="main"><div class="vide">Aucun membre.</div></section>`;
   const c = O.colonnes("semaine", 0);
   const js = D.journees.filter((j) => j.auteur === m.cle && j.jour >= c[0].du && j.jour <= c[6].au);
-  const role = { responsable: "Responsable", technicien: "Technicien", noeud: "Nœud" }[m.role] || m.role;
-  return `<section class="main">${cob(esc(m.nom), "vu " + ilYa(m.dernier), qui())}<div class="fiche">
-    <span class="av gros ${m.role === "noeud" ? "neutre" : ""}">${esc((m.nom || "?")[0])}</span><h2>${esc(m.role === "noeud" ? "Nœud de l'entreprise" : m.nom)}</h2>
-    <div class="c">${esc(role)} · membre depuis le ${dateCourte(m.depuis)}</div>
-    ${m.role === "noeud" ? '<p class="note">Pair muet : il archive, vérifie et relaie. Il ne crée rien et ne signe pour personne.</p>' : `
+  const role = ROLES[m.role] || m.role;
+  const r = m.retrait;
+  return `<section class="main">${cob(esc(m.nom), r ? "retiré le " + dateCourte(r.le) : "vu " + ilYa(m.dernier), qui())}<div class="fiche">
+    <span class="av gros ${m.role === "noeud" ? "neutre" : ""}">${esc((m.nom || "?")[0])}</span><h2>${esc(estNoeud(m) ? "Nœud de l'entreprise" : m.nom)}</h2>
+    <div class="c">${r ? `Retiré le ${dateCourte(r.le)} par ${esc(nom(r.par))} · membre du ${dateCourte(m.depuis)} au ${dateCourte(r.le)}` : `${esc(role)} · membre depuis le ${dateCourte(m.depuis)}`}</div>
+    ${r ? '<div class="carte"><div class="kv"><span>Heures</span><span>restent dans les exports</span></div></div>' : m.role === "noeud" ? '<p class="note">Pair muet : il archive, vérifie et relaie. Il ne crée rien et ne signe pour personne.</p>' : `
     <div class="etatn"><div><b>${O.hmc(js.reduce((s, j) => s + j.sur_site_min, 0)) || "0h00"}</b><small>sur site cette semaine</small></div>
       <div><b>${new Set(js.map((j) => j.jour)).size}</b><small>jours pointés</small></div><div><b>${ilYa(m.dernier)}</b><small>dernier envoi reçu</small></div></div>`}
     <div class="lab">Clé de l'appareil</div><div class="carte"><div class="kv"><span>Empreinte</span><span>${esc(m.cle.slice(0, 4))} · ${esc(m.cle.slice(4, 8))} · ${esc(m.cle.slice(8, 12))}</span></div></div></div></section>`;
@@ -329,7 +335,7 @@ function noeud() {
     <div class="etatn"><div><b style="color:${i.ok ? "var(--vert)" : "#D93025"}">${i.ok ? "Intègre" : "Incohérent"}</b><small>${i.ok ? "journal revérifié à l'instant" : esc(i.erreur)}</small></div>
       <div><b>${D.evenements.length}</b><small>événements</small></div><div><b>${octets(E.journal_octets)}</b><small>journal</small></div>
       <div><b>${octets(E.fichiers.octets)}</b><small>${E.fichiers.nombre} photo${E.fichiers.nombre > 1 ? "s" : ""}</small></div></div>
-    <div class="lab">Appareils</div><div class="carte">${membres().map((m) => `<div class="kv"><span>${esc(m.nom)}</span><span>${ilYa(m.dernier)}</span></div>`).join("")}</div>
+    <div class="lab">Appareils</div><div class="carte">${membres().filter((m) => !m.retrait).map((m) => `<div class="kv"><span>${esc(m.nom)}</span><span>${ilYa(m.dernier)}</span></div>`).join("")}</div>
     <div class="lab">Sessions de la console</div><div class="carte">${E.sessions.map((s) => `<div class="kv"><span>${esc(s.nom || "?")}${s.courante ? " · ce navigateur" : ""}</span>
       ${s.courante ? `<span>jusqu'au ${dateCourte(s.expire)} ${hhmm(s.expire)}</span>` : `<button class="btn3" data-fermer="${esc(s.id)}">Fermer</button>`}</div>`).join("")}</div>
     <div class="lab">Version</div><div class="carte"><div class="kv"><span>Nœud</span><span>${esc(E.version)}</span></div></div>

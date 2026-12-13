@@ -63,6 +63,9 @@ private sealed interface Feuille {
     data class Invitation(val lien: String, val empreinte: String?) : Feuille
     data class Annulation(val empreinte: String, val expire: Long) : Feuille
     data class Role(val cle: String, val nom: String, val role: String, val depuis: Long) : Feuille
+    data class Noeud(val cle: String, val depuis: Long) : Feuille
+    /** Confirmation du retrait (ADR 0013) ; `noeud` : c'est le nœud qu'on retire. */
+    data class Retrait(val cle: String, val nom: String, val noeud: Boolean) : Feuille
 }
 
 /** Les membres de l'entreprise et les invitations en cours ; le responsable invite et change les rôles. */
@@ -70,7 +73,9 @@ private sealed interface Feuille {
 fun Equipe(etat: Etat) {
     val cf = couleursFil()
     var feuille by remember { mutableStateOf<Feuille?>(null) }
-    val membres = remember(etat.evenements) { etat.appareil.membres().sortedBy { it.role == "noeud" } }
+    val tous = remember(etat.evenements) { etat.appareil.membres() }
+    val membres = tous.filter { it.retireLe == null }.sortedBy { it.role == "noeud" }
+    val retires = tous.filter { it.retireLe != null }
     val activite = remember(etat.evenements) { etat.derniereActivite() }
     val invitations = remember(etat.evenements) { etat.invitationsEnCours() }
     val responsable = etat.role == "responsable"
@@ -86,13 +91,21 @@ fun Equipe(etat: Etat) {
             item { SectionTitre("Membres") }
             items(membres, key = { it.cle }) { m ->
                 if (m.role == "noeud") {
-                    LigneEquipe("N", true, "Nœud de l'entreprise", null, "Archive et relais", "relié", null)
+                    val clic = if (responsable) { { etat.message = null; feuille = Feuille.Noeud(m.cle, m.depuis) } } else null
+                    LigneEquipe("N", true, "Nœud de l'entreprise", null, "Archive et relais", "relié", clic)
                 } else {
                     val clic = if (responsable && m.cle != etat.moi) {
                         { etat.message = null; feuille = Feuille.Role(m.cle, m.nom, m.role, m.depuis) }
                     } else null
                     LigneEquipe(m.nom.take(1).uppercase(), false, m.nom, if (m.cle == etat.moi) " · vous" else null,
                         m.role.replaceFirstChar { it.uppercase() }, activite[m.cle]?.let { activite(it) }, clic)
+                }
+            }
+            if (retires.isNotEmpty()) {
+                item { SectionTitre("Retirés") }
+                items(retires, key = { it.cle }) { m ->
+                    val nom = if (m.roleAvant == "noeud") "Nœud de l'entreprise" else m.nom
+                    LigneEquipe(nom.take(1).uppercase(), true, nom, null, "Retiré le ${dateCourte(m.retireLe!!)}", null, null, grise = true)
                 }
             }
             if (invitations.isNotEmpty()) {
@@ -124,7 +137,9 @@ fun Equipe(etat: Etat) {
                 when (f) {
                     is Feuille.Invitation -> ContenuInvitation(etat, f) { feuille = null }
                     is Feuille.Annulation -> ContenuAnnulation(etat, f) { feuille = null }
-                    is Feuille.Role -> ContenuRole(etat, f) { feuille = null }
+                    is Feuille.Role -> ContenuRole(etat, f, { feuille = Feuille.Retrait(f.cle, f.nom, false) }) { feuille = null }
+                    is Feuille.Noeud -> ContenuNoeud(f, { feuille = Feuille.Retrait(f.cle, "le nœud", true) }) { feuille = null }
+                    is Feuille.Retrait -> ContenuRetrait(etat, f) { feuille = null }
                 }
             }
         }
@@ -136,7 +151,7 @@ fun Equipe(etat: Etat) {
 @Composable
 private fun LigneEquipe(
     initiale: String, neutre: Boolean, titre: String, suffixe: String?, detail: String, droite: String?, clic: (() -> Unit)?,
-    appuiLong: (() -> Unit)? = null,
+    appuiLong: (() -> Unit)? = null, grise: Boolean = false,
 ) {
     val cf = couleursFil()
     Row(
@@ -150,7 +165,7 @@ private fun LigneEquipe(
         }
         Column(Modifier.weight(1f)) {
             Row {
-                Text(titre, color = cf.texte, fontSize = 16.sp)
+                Text(titre, color = if (grise) cf.gris else cf.texte, fontSize = 16.sp)
                 suffixe?.let { Text(it, color = cf.gris, fontSize = 16.sp) }
             }
             Text(detail, color = cf.gris, fontSize = 13.sp)
@@ -214,7 +229,7 @@ private fun ContenuAnnulation(etat: Etat, f: Feuille.Annulation, fermer: () -> U
 
 /** Rôle d'un membre : toucher l'autre choix émet membre.role. */
 @Composable
-private fun ContenuRole(etat: Etat, m: Feuille.Role, fermer: () -> Unit) {
+private fun ContenuRole(etat: Etat, m: Feuille.Role, retirer: () -> Unit, fermer: () -> Unit) {
     val cf = couleursFil()
     val depuis = Instant.ofEpochMilli(m.depuis).atZone(ZoneId.systemDefault())
         .format(DateTimeFormatter.ofPattern("d MMM", Locale.FRENCH))
@@ -241,6 +256,49 @@ private fun ContenuRole(etat: Etat, m: Feuille.Role, fermer: () -> Unit) {
         }
     }
     etat.message?.let { Text(it, Modifier.padding(top = 8.dp), color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
-    Box(Modifier.height(14.dp))
+    HorizontalDivider(color = cf.trait)
+    LienOrange("Retirer de l'équipe", !etat.occupe) { etat.message = null; retirer() }
     BoutonFermer(fermer)
 }
+
+/** Texte d'action orange centré, comme « Annuler l'invitation ». */
+@Composable
+private fun LienOrange(texte: String, actif: Boolean, action: () -> Unit) {
+    Text(texte, Modifier.fillMaxWidth().clickable(enabled = actif, onClick = action).padding(vertical = 14.dp),
+        color = Orange, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+}
+
+/** Feuille du nœud, pour un responsable : son ancienneté, son empreinte, et le retrait. */
+@Composable
+private fun ContenuNoeud(n: Feuille.Noeud, retirer: () -> Unit, fermer: () -> Unit) {
+    val cf = couleursFil()
+    val empreinte = n.cle.take(12).chunked(4).joinToString(" · ")
+    Text("Nœud de l'entreprise", color = cf.texte, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+    Text("Relié depuis le ${dateCourte(n.depuis)} · empreinte $empreinte", Modifier.padding(bottom = 6.dp), color = cf.gris, fontSize = 13.sp)
+    HorizontalDivider(color = cf.trait)
+    LienOrange("Retirer le nœud", true, retirer)
+    BoutonFermer(fermer)
+}
+
+/** Confirmation du retrait d'un membre ou du nœud (ADR 0013). */
+@Composable
+private fun ContenuRetrait(etat: Etat, r: Feuille.Retrait, fermer: () -> Unit) {
+    val cf = couleursFil()
+    Text(if (r.noeud) "Retirer le nœud ?" else "Retirer ${r.nom} ?", color = cf.texte, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+    Text(
+        if (r.noeud) "Il ne recevra plus rien. Pour en remettre un, rattache un nœud neuf."
+        else "Il ne pourra plus rien lire ni envoyer. Ses heures passées restent. C'est définitif.",
+        Modifier.padding(top = 6.dp, bottom = 8.dp), color = cf.gris, fontSize = 14.sp,
+    )
+    etat.message?.let { Text(it, Modifier.padding(bottom = 8.dp), color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+    Button({ etat.retirer(r.cle, r.nom, fermer) }, Modifier.padding(top = 4.dp).fillMaxWidth().height(46.dp), enabled = !etat.occupe,
+        shape = RoundedCornerShape(23.dp), colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Color.White)) {
+        Text("Retirer", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
+    }
+    Box(Modifier.height(10.dp))
+    BoutonFermer(fermer)
+}
+
+/** « 13 déc. » */
+private fun dateCourte(ms: Long): String = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault())
+    .format(DateTimeFormatter.ofPattern("d MMM", Locale.FRENCH))

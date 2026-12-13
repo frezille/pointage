@@ -2,6 +2,15 @@
 
 ## Non publié
 
+### Ajouté (sécurité : retrait d'un membre, rotation de clé)
+- Cœur : type `membre.exclusion` (ADR 0013). Un responsable retire un membre ou le nœud ; tous les pairs admettent sa chaîne jusqu'à `seq_max`, rien après, et lui refusent toute lecture (nœud, console). Tests : retrait, chaîne hors ligne admise, événements masqués au-delà de `seq_max`, cas interdits, nœud retiré.
+- Cœur : rotation de la clé de la boîte (ADR 0014) : type `boite.cle`, remise X25519 depuis les clés Ed25519 (sans nouvelle dépendance), trousseaux pour relire l'historique, adresse fixée par la clé d'époque 0, enveloppes illisibles gardées puis rouvertes. Tests : remise, trousseau, retiré qui ne lit plus la suite, nouveau venu qui remonte l'historique, admission.
+- Appli Android : « Retirer de l'équipe » dans la feuille d'un membre, feuille du nœud avec « Retirer le nœud », confirmation, section « Retirés ». Rotation automatique après un retrait et quand une invitation est annulée, expirée ou utilisée. Le lien d'invitation porte `n` et `k0` après une rotation.
+- Console : membre retiré en fin de liste, estompé, badge « Retiré », fiche « Retiré le … par … ».
+
+### Sécurité (rattachement par QR)
+- Appli Android : un QR « Rattacher ce nœud » est refusé quand l'entreprise a déjà un nœud (« Ton entreprise a déjà un nœud. »), au scan et avant tout envoi. Un faux QR ne peut plus faire remettre le journal à un serveur tiers ni changer le nœud du téléphone. L'invitation créée par le rattachement vaut 10 min au lieu d'1 h (amendement de l'ADR 0010).
+
 ### Corrigé (dates lisibles)
 - Console : les dates de pointage s'affichent « mar. 8 déc. » au lieu de « 2026-12-08 » (aperçu de la liste des chantiers, pointage annulé, détail, rapport). L'export CSV garde le format ISO, pour les tableurs.
 

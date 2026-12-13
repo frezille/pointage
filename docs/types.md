@@ -20,6 +20,8 @@ Référence des types du journal (format v2). Les règles d'admission font foi d
 | `invitation.annulation` | responsable | `code_hash` (invitation existante, ni utilisée ni déjà annulée), `apercu` ; ADR 0008 : l'adhésion avec ce code est ensuite refusée |
 | `membre` | nouvel appareil | `code`, `nom` |
 | `membre.role` | responsable | `membre` (clé visée), `role` (`technicien` ou `responsable`), `apercu` ; ADR 0007 : cible membre existant (pas le nœud), rôle différent, jamais le dernier responsable |
+| `membre.exclusion` | responsable | `membre` (clé visée), `seq_max` (dernier numéro de sa chaîne connu, -1 au moins), `motif` (facultatif, 200 caractères), `apercu` ; ADR 0013 : cible membre en place, pas l'émetteur, jamais le dernier responsable ; le nœud peut être retiré. Ensuite, rôle effectif `retire` : ni lecture ni écriture, sa chaîne admise jusqu'à `seq_max` seulement |
+| `boite.cle` | responsable | `epoque` (1 à 2^30), `cles` (clé de membre → nouvelle clé de boîte chiffrée pour lui, en hexadécimal), `apercu` ; ADR 0014. Destinataires non vérifiés à l'admission |
 | `canal.creation` | responsable | `client`, `site`, `equipement`, `motif` |
 | `canal.cloture`, `canal.reouverture` | responsable | `canal` |
 | `pointage` | terrain | `evenement` (7 boutons), `canal`, `lieu` au départ |

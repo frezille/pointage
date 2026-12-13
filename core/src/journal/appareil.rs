@@ -65,7 +65,7 @@ impl Journal {
         if cle.len() != 32 {
             return Err("clé d'entreprise invalide".into());
         }
-        match self.cle_entreprise()? {
+        match self.cle_adresse()? {
             Some(c) if c == cle => Ok(()),
             Some(_) => Err("une autre clé d'entreprise est déjà rangée".into()),
             None => self
@@ -82,25 +82,42 @@ impl Journal {
     }
 
     /// Événements locaux pas encore déposés dans la boîte, déjà scellés :
-    /// (hash, enveloppe), dans l'ordre du journal.
+    /// (hash, enveloppe), dans l'ordre du journal, puis les trousseaux (ADR 0014).
+    /// Chaque événement est scellé avec la clé de la dernière rotation qui le
+    /// précède dans ce journal : un membre qui lit la boîte dans l'ordre a
+    /// toujours reçu la rotation avant d'en avoir besoin, et la rotation elle-même
+    /// part avec la clé d'avant.
     pub fn a_deposer(&self) -> Result<Vec<(String, Vec<u8>)>, String> {
-        let (epoque, cle) = self.cle_boite()?;
+        let id = self.id_adresse()?;
+        let rotations = self.rotations_connues()?;
         let mut st = self
             .db
             .prepare(
-                "SELECT hash, charge, sig FROM evenements
+                "SELECT rang, hash, charge, sig FROM evenements
                  WHERE hash NOT IN (SELECT hash FROM deposes) ORDER BY rang",
             )
             .map_err(|e| e.to_string())?;
-        let lignes: Vec<(String, String, String)> = st
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+        let lignes: Vec<(i64, String, String, String)> = st
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))
             .map_err(|e| e.to_string())?
             .collect::<Result<_, _>>()
             .map_err(|e| e.to_string())?;
-        lignes
-            .into_iter()
-            .map(|(h, c, s)| Ok((h, crate::boite::sceller(&cle, epoque, &c, &s)?)))
-            .collect()
+        let mut sortie = vec![];
+        for (rang, h, c, s) in lignes {
+            let epoque = rotations
+                .iter()
+                .take_while(|(r, _)| *r < rang)
+                .last()
+                .map_or(0, |(_, e)| *e);
+            let cle = self
+                .cles_de(epoque)?
+                .into_iter()
+                .next()
+                .ok_or("clé inconnue")?;
+            sortie.push((h, crate::boite::sceller(&cle, epoque, &id, &c, &s)?));
+        }
+        sortie.extend(self.trousseaux_a_deposer()?);
+        Ok(sortie)
     }
 
     /// Fichier local (adressé par son SHA-256) scellé pour la boîte :
@@ -111,20 +128,27 @@ impl Journal {
         octets: &[u8],
     ) -> Result<(String, Vec<u8>), String> {
         let (epoque, cle) = self.cle_boite()?;
-        let id = crate::boite::id_boite(&cle);
+        let id = self.id_adresse()?;
         let env = crate::boite::sceller_fichier(&cle, epoque, &id, hash, octets)?;
-        Ok((crate::boite::nom_fichier(&cle, hash), env))
+        Ok((self.nom_fichier_boite(hash)?, env))
     }
 
     /// Ouvre un fichier reçu de la boîte ; refuse tout ce qui n'a pas le hash attendu.
     pub fn recevoir_fichier_boite(&self, hash: &str, enveloppe: &[u8]) -> Result<Vec<u8>, String> {
-        let (_, cle) = self.cle_boite()?;
-        crate::boite::ouvrir_fichier(&cle, &crate::boite::id_boite(&cle), hash, enveloppe)
+        let id = self.id_adresse()?;
+        let epoque = crate::boite::epoque(enveloppe).ok_or("enveloppe mal formée")?;
+        self.cles_de(epoque)?
+            .iter()
+            .find_map(|c| crate::boite::ouvrir_fichier(c, &id, hash, enveloppe).ok())
+            .ok_or_else(|| "fichier illisible".to_string())
     }
 
-    /// Nom dans la boîte du fichier de hash `hash`.
+    /// Nom dans la boîte du fichier de hash `hash`, dérivé de la clé d'adresse :
+    /// le même à toutes les époques.
     pub fn nom_fichier_boite(&self, hash: &str) -> Result<String, String> {
-        let (_, cle) = self.cle_boite()?;
+        let cle = self
+            .cle_adresse()?
+            .ok_or("pas de clé d'entreprise sur cet appareil")?;
         Ok(crate::boite::nom_fichier(&cle, hash))
     }
 
@@ -142,12 +166,48 @@ impl Journal {
     /// prédécesseur ou son canal) est mise en attente puis réessayée ; une
     /// enveloppe qui ne s'ouvre pas est seulement comptée comme refusée.
     pub fn recevoir_enveloppe(&mut self, octets: &[u8]) -> Result<Reception, String> {
-        let (_, cle) = self.cle_boite()?;
-        let Ok((charge, sig)) = crate::boite::ouvrir(&cle, octets) else {
-            return Ok(Reception::Refusee);
+        match self.ouvrir_et_recevoir(octets)? {
+            Some(r) => {
+                self.reessayer_illisibles()?;
+                Ok(r)
+            }
+            None => {
+                // Époque pas encore connue : un trousseau ou une remise l'ouvrira peut-être.
+                self.garder_illisible(octets)?;
+                Ok(Reception::Refusee)
+            }
+        }
+    }
+
+    /// Ouvre l'enveloppe avec les clés de son époque et la traite. `None` : aucune
+    /// clé connue ne l'ouvre.
+    pub(super) fn ouvrir_et_recevoir(
+        &mut self,
+        octets: &[u8],
+    ) -> Result<Option<Reception>, String> {
+        let id = self.id_adresse()?;
+        let Some(epoque) = crate::boite::epoque(octets) else {
+            return Ok(Some(Reception::Refusee));
         };
+        let contenu = self
+            .cles_de(epoque)?
+            .iter()
+            .find_map(|c| crate::boite::ouvrir(c, &id, octets).ok());
+        match contenu {
+            None => Ok(None),
+            Some(crate::boite::Contenu::Trousseau(e, cle)) => {
+                self.ranger_cle(e, &cle).map_err(|x| x.to_string())?;
+                Ok(Some(Reception::Connue))
+            }
+            Some(crate::boite::Contenu::Evenement(charge, sig)) => {
+                self.recevoir_evenement(&charge, &sig).map(Some)
+            }
+        }
+    }
+
+    fn recevoir_evenement(&mut self, charge: &str, sig: &str) -> Result<Reception, String> {
         let connue = self.charge_de(&sha256_hex(charge.as_bytes()))?.is_some();
-        match self.ajouter(&charge, &sig) {
+        match self.ajouter(charge, sig) {
             Ok(r) => {
                 // Ce qui vient de la boîte n'a pas à y retourner.
                 self.marquer_depose(r["hash"].as_str().unwrap_or(""))?;
@@ -162,7 +222,7 @@ impl Journal {
                 self.db
                     .execute(
                         "INSERT OR IGNORE INTO en_attente (hash, charge, sig) VALUES (?1, ?2, ?3)",
-                        [&sha256_hex(charge.as_bytes()), &charge, &sig],
+                        [&sha256_hex(charge.as_bytes()), charge, sig],
                     )
                     .map_err(|e| e.to_string())?;
                 Ok(Reception::Refusee)
@@ -317,12 +377,21 @@ impl Journal {
     }
 
     /// Tous les événements, décodés pour l'affichage : charge, hash et réception.
+    /// Ceux qu'un membre retiré a signés au-delà de son `seq_max` n'en font pas partie
+    /// (admis par ce pair avant de connaître le retrait, ils ne comptent plus, ADR 0013).
     pub fn evenements(&self) -> Result<Vec<Value>, String> {
+        let limites = self.limites_des_retires()?;
         Ok(self
             .lire_depuis(0)?
             .into_iter()
             .filter_map(|e| {
                 let mut ev: Value = serde_json::from_str(e["charge"].as_str()?).ok()?;
+                let auteur = ev["auteur"].as_str().unwrap_or("");
+                if let Some(max) = limites.get(auteur)
+                    && ev["seq"].as_i64().unwrap_or(i64::MAX) > *max
+                {
+                    return None;
+                }
                 ev["hash"] = e["hash"].clone();
                 ev["recu_le"] = e["recu_le"].clone();
                 Some(ev)
@@ -656,13 +725,21 @@ mod tests {
         assert_eq!(alice.membres().unwrap().len(), 2);
 
         // Enveloppe d'une autre entreprise : refusée sans bloquer.
-        let autre = crate::boite::sceller(&[9; 32], 0, "x", "y").unwrap();
+        let autre = crate::boite::sceller(&[9; 32], 0, &crate::boite::id_boite(&[9; 32]), "x", "y")
+            .unwrap();
         assert_eq!(
             alice.recevoir_enveloppe(&autre).unwrap(),
             Reception::Refusee
         );
         // Enveloppe valide mais événement forgé (signature fausse) : refusée.
-        let forge = crate::boite::sceller(&cle, 0, "{\"auteur\":\"00\"}", "00").unwrap();
+        let forge = crate::boite::sceller(
+            &cle,
+            0,
+            &crate::boite::id_boite(&cle),
+            "{\"auteur\":\"00\"}",
+            "00",
+        )
+        .unwrap();
         assert_eq!(
             alice.recevoir_enveloppe(&forge).unwrap(),
             Reception::Refusee

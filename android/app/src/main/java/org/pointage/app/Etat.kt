@@ -59,6 +59,10 @@ class Etat(app: Application) : AndroidViewModel(app) {
         private set
     var noms by mutableStateOf<Map<String, String>>(emptyMap())
         private set
+
+    /** L'entreprise a déjà un nœud membre : un QR de rattachement est alors refusé. */
+    var aUnNoeud by mutableStateOf(false)
+        private set
     var message by mutableStateOf<String?>(null)
     var occupe by mutableStateOf(false)
         private set
@@ -112,8 +116,11 @@ class Etat(app: Application) : AndroidViewModel(app) {
         val tab = JSONArray(appareil.evenementsJson())
         evenements = (0 until tab.length()).map { tab.getJSONObject(it) }
         envoyes = appareil.statutsEnvoi().toSet()
-        noms = appareil.membres().associate { it.cle to it.nom }
+        val membres = appareil.membres()
+        noms = membres.associate { it.cle to it.nom }
+        aUnNoeud = membres.any { it.role == "noeud" }
         role = appareil.role()
+        tournerApresInvitation()
         entreprise = appareil.entreprise()
         derniereSynchro = prefs.getLong("derniere_synchro", 0L)
     }
@@ -173,7 +180,11 @@ class Etat(app: Application) : AndroidViewModel(app) {
             val base = adresse.ifBlank { inv.noeud ?: "" }.trim()
             require(base.isNotEmpty()) { "Adresse requise." }
             require(inv.code.isNotBlank()) { "Code d'invitation requis." }
-            inv.cle?.let { appareil.adopterCle(it) }
+            // Lien d'une époque > 0 (ADR 0014) : clé d'adresse et clé courante.
+            when {
+                inv.cle != null && inv.cleAdresse != null && inv.epoque > 0 -> appareil.adopterCles(inv.cleAdresse, inv.epoque.toUInt(), inv.cle)
+                inv.cle != null -> appareil.adopterCle(inv.cle)
+            }
             if (inv.boite) return@withContext rejoindreParBoite(inv, base, prenom)
             val r = Reseau(base)
             val id = inv.entreprise ?: JSONObject(r.get("/api/info")).optString("id_entreprise").ifEmpty { null }
@@ -315,11 +326,12 @@ class Etat(app: Application) : AndroidViewModel(app) {
         val reutilisable = invitationsEnCours().lastOrNull {
             it.role == "technicien" && it.lien != null && it.expire - System.currentTimeMillis() > 24 * 3_600_000L
         }
-        if (reutilisable != null) {
-            lien(reutilisable.lien!!, reutilisable.empreinte)
+        val cle = paramsCle()
+        // Après une rotation, un ancien lien porte une clé périmée : on en crée un autre.
+        if (reutilisable != null && reutilisable.lien!!.contains(cle)) {
+            lien(reutilisable.lien, reutilisable.empreinte)
             return
         }
-        val cle = appareil.cleEntreprise()?.let { "&k=${cleEnBase64(it)}" } ?: ""
         val genre = if (noeud == null) "&b=1" else ""
         inviterAvec("technicien") { code, id, empreinte ->
             val url = "$base/#rejoindre=$code&e=$id$cle$genre&v=2"
@@ -330,6 +342,66 @@ class Etat(app: Application) : AndroidViewModel(app) {
     }
 
     /** Change le rôle d'un membre (ADR 0007) ; le cœur refuse, par exemple, de retirer le dernier responsable. */
+    /** Clés du lien d'invitation : la courante, et, après une rotation, son époque et la clé d'adresse (ADR 0014). */
+    private fun paramsCle(): String {
+        val courante = appareil.cleEntreprise() ?: return ""
+        val epoque = appareil.epoqueCourante().toInt()
+        val adresse = appareil.cleAdresse()
+        return if (epoque == 0 || adresse == null) "&k=${cleEnBase64(courante)}"
+        else "&k=${cleEnBase64(courante)}&n=$epoque&k0=${cleEnBase64(adresse)}"
+    }
+
+    /**
+     * Retire un membre (ADR 0013) : seq_max = dernier numéro de sa chaîne connu ici, puis
+     * nouvelle clé de l'équipe (ADR 0014), pour qu'il ne lise plus la boîte.
+     */
+    fun retirer(cle: String, prenom: String, fini: () -> Unit) = lancer {
+        withContext(Dispatchers.IO) {
+            val corps = JSONObject().put("membre", cle).put("seq_max", appareil.dernierSeq(cle))
+                .put("apercu", "$prenom a été retiré de l'équipe")
+            appareil.emettre("membre.exclusion", corps.toString())
+            appareil.tournerCle()
+        }
+        withContext(Dispatchers.Main) { fini() }
+        withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
+    }
+
+    /**
+     * Mes invitations qui ne valent plus (utilisées ou expirées) : leur lien portait la clé
+     * courante, on la change une fois (ADR 0014). Un nouveau venu entré par un lien d'avant une
+     * rotation reçoit ainsi la clé courante. Rien si je ne suis pas responsable.
+     */
+    private fun tournerApresInvitation() {
+        if (role != "responsable" || !rotationEnCours.compareAndSet(false, true)) return
+        val evs = evenements
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val utilisees = evs.filter { it.optString("type") == "membre" }
+                    .mapNotNull { it.optJSONObject("corps")?.optString("code")?.takeIf { c -> c.isNotBlank() } }
+                    .map { empreinteCode(it.trim().uppercase()) }.toSet()
+                val maintenant = System.currentTimeMillis()
+                val finies = evs.filter { it.optString("type") == "invitation" && it.optString("auteur") == moi }
+                    .mapNotNull { it.optJSONObject("corps") }
+                    .filter { it.optString("code_hash") in utilisees || it.optLong("expire") <= maintenant }
+                    .map { it.optString("code_hash") }
+                    .filter { prefs.contains("lien_$it") && !prefs.getBoolean("cle_tournee_$it", false) }
+                if (finies.isNotEmpty()) {
+                    appareil.tournerCle()
+                    val ed = prefs.edit()
+                    finies.forEach { ed.putBoolean("cle_tournee_$it", true) }
+                    ed.apply()
+                    withContext(Dispatchers.Main) { recharger() }
+                    runCatching { synchro.lancer() }
+                }
+            } catch (_: Exception) {
+            } finally {
+                rotationEnCours.set(false)
+            }
+        }
+    }
+
+    private val rotationEnCours = java.util.concurrent.atomic.AtomicBoolean(false)
+
     fun changerRole(cle: String, prenom: String, role: String, fini: () -> Unit) {
         val corps = JSONObject().put("membre", cle).put("role", role)
             .put("apercu", "$prenom devient $role")
@@ -337,9 +409,16 @@ class Etat(app: Application) : AndroidViewModel(app) {
     }
 
     /** Annule une invitation (ADR 0008) : son code ne sera plus accepté, le cœur refuse si elle a déjà servi. */
-    fun annulerInvitation(empreinte: String, fini: () -> Unit) {
-        val corps = JSONObject().put("code_hash", empreinte).put("apercu", "Invitation annulée")
-        emettre("invitation.annulation", corps, fini)
+    fun annulerInvitation(empreinte: String, fini: () -> Unit) = lancer {
+        // Le lien annulé portait la clé courante : on la change aussitôt (ADR 0014).
+        withContext(Dispatchers.IO) {
+            val corps = JSONObject().put("code_hash", empreinte).put("apercu", "Invitation annulée")
+            appareil.emettre("invitation.annulation", corps.toString())
+            appareil.tournerCle()
+            prefs.edit().putBoolean("cle_tournee_$empreinte", true).apply()
+        }
+        withContext(Dispatchers.Main) { fini() }
+        withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
     }
 
     /**
@@ -368,8 +447,11 @@ class Etat(app: Application) : AndroidViewModel(app) {
     fun rattacherNoeud(origine: String, fini: () -> Unit) = lancer {
         val code = nouveauCode()
         val corps = JSONObject().put("code_hash", empreinteCode(code)).put("role", "noeud")
-            .put("expire", System.currentTimeMillis() + 3_600_000L)
+            .put("expire", System.currentTimeMillis() + RATTACHEMENT_VALIDITE_MS)
         withContext(Dispatchers.IO) {
+            // Un faux QR ne doit pas pouvoir détourner une entreprise qui a déjà son nœud :
+            // remplacer un nœud passe par sa sauvegarde ou par POINTAGE_INVITATION.
+            if (appareil.membres().any { it.role == "noeud" }) throw IllegalStateException(REFUS_DEJA_UN_NOEUD)
             appareil.emettre("invitation", corps.toString())
             val lot = org.json.JSONArray()
             appareil.journalComplet().forEach { lot.put(JSONObject().put("charge", it.charge).put("sig", it.sig)) }
@@ -488,3 +570,8 @@ class Etat(app: Application) : AndroidViewModel(app) {
 
     fun nom(cle: String) = if (cle == moi) "Moi" else noms[cle] ?: "Appareil ${cle.take(6)}"
 }
+
+/** Validité de l'invitation « nœud » d'un rattachement par QR : le nœud l'utilise aussitôt. */
+private const val RATTACHEMENT_VALIDITE_MS = 10 * 60_000L
+
+const val REFUS_DEJA_UN_NOEUD = "Ton entreprise a déjà un nœud."
