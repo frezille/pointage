@@ -120,10 +120,12 @@ pub struct Journal {
 mod appareil;
 mod exclusion;
 mod maillons;
+mod reglages;
 mod rotation;
 
 pub use appareil::Reception;
 pub use exclusion::RETIRE;
+pub use reglages::ListePhotos;
 use rotation::admettre_boite_cle;
 
 /// Versions de format admises pour un nouvel événement. La v1 (entreprise et
@@ -240,6 +242,17 @@ impl Journal {
              CREATE TRIGGER IF NOT EXISTS deposes_pas_de_modif BEFORE UPDATE ON deposes
                BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
              CREATE TRIGGER IF NOT EXISTS deposes_pas_de_suppr BEFORE DELETE ON deposes
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
+             -- Réglages de synchro de l'appareil (ADR 0017) : adresses, rangs de lecture.
+             -- Hors du journal : une valeur s'y remplace.
+             CREATE TABLE IF NOT EXISTS reglages (cle TEXT PRIMARY KEY, valeur TEXT NOT NULL);
+             -- Photos déposées dans la boîte par cet appareil, et photos que la boîte a
+             -- purgées (ADR 0015), à ne plus lui demander. Ajout seul.
+             CREATE TABLE IF NOT EXISTS photos_boite (hash TEXT PRIMARY KEY);
+             CREATE TABLE IF NOT EXISTS photos_expirees_boite (hash TEXT PRIMARY KEY);
+             CREATE TRIGGER IF NOT EXISTS photos_boite_pas_de_suppr BEFORE DELETE ON photos_boite
+               BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;
+             CREATE TRIGGER IF NOT EXISTS expirees_boite_pas_de_suppr BEFORE DELETE ON photos_expirees_boite
                BEGIN SELECT RAISE(ABORT, 'ajout seul'); END;",
         )
         .map_err(|e| e.to_string())?;
