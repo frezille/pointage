@@ -7,6 +7,8 @@
 - Appli Android : « Sans chantier » en tête du choix Pointer, saisie du brouillon avec note, ligne en pointillé « À rattacher » et bandeau dans Ma semaine, feuille Rattacher / Modifier / Supprimer, « Créer un chantier » puis rattacher (responsable). Export : chantier « À rattacher ».
 - Console : un brouillon s'affiche « À rattacher » dans les heures et l'export CSV, avec sa note.
 - Compatibilité : un nœud ou un téléphone pas encore à jour archive les brouillons sans les compter, sans bloquer la synchro.
+### Photos en plein écran
+- Appli Android : toucher une photo du fil l'ouvre en plein écran sur fond noir, avec l'auteur, l'heure et la légende. Pincer ou toucher deux fois pour zoomer (×5 au plus), glisser pour se déplacer ; sans zoom, glisser vers le bas ferme. Un toucher masque ou affiche les infos. Sans nouvelle dépendance.
 
 ### Boîte à mémoire courte et métriques (ADR 0015)
 - Boîte : les photos expirent après `POINTAGE_BOITE_FICHIERS_JOURS` jours (30 par défaut, 0 = jamais), purge toutes les heures ; une photo purgée répond 410. Les messages et pointages ne sont jamais purgés. Les photos déjà déposées comptent à partir de la mise à jour.
