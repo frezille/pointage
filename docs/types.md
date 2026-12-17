@@ -22,7 +22,8 @@ Référence des types du journal (format v2). Les règles d'admission font foi d
 | `membre.role` | responsable | `membre` (clé visée), `role` (`technicien` ou `responsable`), `apercu` ; ADR 0007 : cible membre existant (pas le nœud), rôle différent, jamais le dernier responsable |
 | `membre.exclusion` | responsable | `membre` (clé visée), `seq_max` (dernier numéro de sa chaîne connu, -1 au moins), `motif` (facultatif, 200 caractères), `apercu` ; ADR 0013 : cible membre en place, pas l'émetteur, jamais le dernier responsable ; le nœud peut être retiré. Ensuite, rôle effectif `retire` : ni lecture ni écriture, sa chaîne admise jusqu'à `seq_max` seulement |
 | `boite.cle` | responsable | `epoque` (1 à 2^30), `cles` (clé de membre → nouvelle clé de boîte chiffrée pour lui, en hexadécimal), `apercu` ; ADR 0014. Destinataires non vérifiés à l'admission |
-| `canal.creation` | responsable | `client`, `site`, `equipement`, `motif` |
+| `canal.creation` | responsable | `client`, `site`, `equipement`, `motif`, `equipements` (facultatif) ; ADR 0019 : `equipements` = 1 à 10 noms de 80 caractères au plus, sans doublon (casse et accents ignorés) ; `equipement` reste le texte joint par « · » |
+| `canal.equipement` | terrain | `canal` (chantier non clôturé), `ajoute` (mêmes règles que `equipements`), `apercu` ; ADR 0019 : ajoute des équipements en cours de chantier, sans retrait |
 | `canal.cloture`, `canal.reouverture` | responsable | `canal` |
 | `pointage` | terrain | `evenement` (7 boutons), `canal`, `lieu` au départ |
 | `oubli` | terrain | `evenement`, `heure_reelle`, `motif`, `canal`, `lieu` |

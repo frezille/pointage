@@ -3,6 +3,7 @@
 //! Les événements passent en JSON (org.json est fourni par Android).
 
 use pointage_core::boite;
+use pointage_core::equipements;
 use pointage_core::heures;
 use pointage_core::journal::{self, Journal};
 use std::sync::{Arc, Mutex};
@@ -70,6 +71,22 @@ pub struct Membre {
     pub retire_le: Option<i64>,
     /// Rôle tenu avant le retrait (« noeud » pour un nœud retiré).
     pub role_avant: Option<String>,
+}
+
+/// Un équipement connu chez un client (ADR 0019).
+#[derive(uniffi::Record)]
+pub struct EquipementConnu {
+    pub nom: String,
+    /// Nombre de chantiers du client qui le portent.
+    pub chantiers: u32,
+}
+
+/// Propositions pendant la saisie d'un équipement.
+#[derive(uniffi::Record)]
+pub struct SuggestionsEquipements {
+    pub connus: Vec<EquipementConnu>,
+    /// La saisie, si elle deviendra une étiquette nouvelle.
+    pub nouveau: Option<String>,
 }
 
 #[derive(uniffi::Record)]
@@ -407,6 +424,64 @@ impl Appareil {
     pub fn supprimer_brouillon(&self, brouillon: String) -> R<String> {
         let corps = serde_json::json!({"remplace": brouillon, "annule": true, "apercu": "Brouillon supprimé"});
         Ok(self.j().emettre("pointage.brouillon", corps)?)
+    }
+
+    /// Équipements de chaque chantier (hash → noms), anciens chantiers compris (ADR 0019).
+    pub fn equipements_des_chantiers(&self) -> R<std::collections::HashMap<String, Vec<String>>> {
+        Ok(equipements::par_chantier(&self.j().evenements()?))
+    }
+
+    /// Équipements du client qui contiennent la saisie, et l'étiquette nouvelle éventuelle.
+    pub fn suggestions_equipements(
+        &self,
+        client: String,
+        saisie: String,
+        deja: Vec<String>,
+    ) -> R<SuggestionsEquipements> {
+        let s = equipements::suggestions(&self.j().evenements()?, &client, &saisie, &deja);
+        Ok(SuggestionsEquipements {
+            connus: s
+                .connus
+                .into_iter()
+                .map(|c| EquipementConnu {
+                    nom: c.nom,
+                    chantiers: c.chantiers,
+                })
+                .collect(),
+            nouveau: s.nouveau,
+        })
+    }
+
+    /// Liste d'étiquettes après l'ajout de la saisie (nettoyée, sans doublon, 10 au plus).
+    pub fn ajouter_etiquette(
+        &self,
+        client: String,
+        liste: Vec<String>,
+        saisie: String,
+    ) -> R<Vec<String>> {
+        Ok(equipements::ajouter(
+            &self.j().evenements()?,
+            &client,
+            &liste,
+            &saisie,
+        ))
+    }
+
+    /// Crée un chantier. Renvoie son hash.
+    pub fn creer_chantier(
+        &self,
+        client: String,
+        equipements: Vec<String>,
+        motif: String,
+    ) -> R<String> {
+        let corps = equipements::corps_creation(&client, &equipements, &motif);
+        Ok(self.j().emettre("canal.creation", corps)?)
+    }
+
+    /// Ajoute des équipements à un chantier ouvert (technicien ou responsable).
+    pub fn ajouter_equipements(&self, canal: String, noms: Vec<String>) -> R<String> {
+        let corps = equipements::corps_ajout(&canal, &noms);
+        Ok(self.j().emettre("canal.equipement", corps)?)
     }
 
     /// Totaux des journées de cet appareil dont le départ tombe dans [debut, fin[.

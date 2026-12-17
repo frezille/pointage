@@ -2,5 +2,6 @@
 //! format du journal, signatures, règles d'admission, stockage en ajout seul.
 
 pub mod boite;
+pub mod equipements;
 pub mod heures;
 pub mod journal;

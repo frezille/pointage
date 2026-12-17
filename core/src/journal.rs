@@ -67,7 +67,7 @@ const LIEUX_JOURNEE: [&str; 3] = ["atelier", "domicile", "autre"];
 /// Les types qui donnent ou retirent des droits (entreprise, invitation, invitation.annulation, membre,
 /// membre.role, membre.exclusion, boite.cle) sont ici :
 /// ils ne peuvent jamais passer pour un type inconnu.
-const TYPES_CONNUS: [&str; 17] = [
+const TYPES_CONNUS: [&str; 18] = [
     "entreprise",
     "invitation",
     "invitation.annulation",
@@ -78,6 +78,7 @@ const TYPES_CONNUS: [&str; 17] = [
     "canal.creation",
     "canal.cloture",
     "canal.reouverture",
+    "canal.equipement",
     "pointage",
     "correction",
     "oubli",
@@ -560,6 +561,18 @@ impl Journal {
                 if corps["client"].as_str().unwrap_or("").trim().is_empty() {
                     return Err("canal : client requis".into());
                 }
+                if let Some(l) = corps.get("equipements") {
+                    crate::equipements::valider(l)?;
+                }
+            }
+            "canal.equipement" if ctx.terrain => {
+                if !self.canal_existe(&corps["canal"])? {
+                    return Err("équipement : canal inconnu".into());
+                }
+                if self.canal_clos(corps["canal"].as_str().unwrap_or(""))? {
+                    return Err("équipement : chantier clôturé".into());
+                }
+                crate::equipements::valider(&corps["ajoute"])?;
             }
             "canal.cloture" | "canal.reouverture" if ctx.responsable => {
                 let c = self.charge_de(corps["canal"].as_str().unwrap_or(""))?;
@@ -1626,6 +1639,83 @@ pub(crate) mod tests {
             .is_err(),
             "le nœud n'écrit pas"
         );
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn equipements_admis_par_le_technicien_refuses_si_clos() {
+        let (mut j, d, k, cle, dernier) = entreprise_adoptee();
+        let i = invitation(&k, &cle, 2, &dernier, "TECH-0001", "technicien");
+        j.ajouter(&i.0, &i.1).unwrap();
+        let mauvais = ev(
+            &k,
+            &cle,
+            3,
+            Some(&h(&i)),
+            "canal.creation",
+            json!({"client":"C","equipements":["P2","p2"]}),
+        );
+        assert!(
+            j.ajouter(&mauvais.0, &mauvais.1)
+                .unwrap_err()
+                .contains("double")
+        );
+        let c = ev(
+            &k,
+            &cle,
+            3,
+            Some(&h(&i)),
+            "canal.creation",
+            json!({"client":"C","equipement":"P2","equipements":["P2"]}),
+        );
+        j.ajouter(&c.0, &c.1).unwrap();
+        let (kt, ct) = appareil();
+        let m = ev(
+            &kt,
+            &ct,
+            0,
+            None,
+            "membre",
+            json!({"code":"TECH-0001","nom":"Bob"}),
+        );
+        j.ajouter(&m.0, &m.1).unwrap();
+        let canal = h(&c);
+        let vide = ev(
+            &kt,
+            &ct,
+            1,
+            Some(&h(&m)),
+            "canal.equipement",
+            json!({"canal":canal,"ajoute":[]}),
+        );
+        assert!(j.ajouter(&vide.0, &vide.1).is_err());
+        let a = ev(
+            &kt,
+            &ct,
+            1,
+            Some(&h(&m)),
+            "canal.equipement",
+            json!({"canal":canal,"ajoute":["Armoire"],"apercu":"Équipement ajouté : Armoire"}),
+        );
+        j.ajouter(&a.0, &a.1).unwrap();
+        let x = ev(
+            &k,
+            &cle,
+            4,
+            Some(&h(&c)),
+            "canal.cloture",
+            json!({"canal":canal}),
+        );
+        j.ajouter(&x.0, &x.1).unwrap();
+        let b = ev(
+            &kt,
+            &ct,
+            2,
+            Some(&h(&a)),
+            "canal.equipement",
+            json!({"canal":canal,"ajoute":["Pompe"]}),
+        );
+        assert!(j.ajouter(&b.0, &b.1).unwrap_err().contains("clôturé"));
         std::fs::remove_dir_all(d).unwrap();
     }
 

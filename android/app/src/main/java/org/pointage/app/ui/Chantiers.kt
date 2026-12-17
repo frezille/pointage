@@ -157,6 +157,11 @@ fun apercu(etat: Etat, e: JSONObject, vous: Boolean = false): String {
         "canal.creation" -> "Chantier créé par $qui"
         "canal.cloture" -> "Clôturé par $qui"
         "canal.reouverture" -> "Rouvert par $qui"
+        "canal.equipement" -> {
+            val l = c.optJSONArray("ajoute")
+            val noms = (0 until (l?.length() ?: 0)).map { l!!.optString(it) }.joinToString(", ")
+            "${qui.replaceFirstChar { it.uppercase() }} a ajouté ${if ((l?.length() ?: 0) > 1) "les équipements" else "l'équipement"} $noms"
+        }
         "pointage.journee" -> "$qui : pointage du ${c.optString("jour")}"
         "correction" -> "$qui : correction (${c.optString("motif")})"
         "pointage" -> "$qui : pointage"

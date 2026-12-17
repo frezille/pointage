@@ -2,6 +2,11 @@
 
 ## Non publié
 
+### Équipements en étiquettes (ADR 0019)
+- Cœur : `canal.creation` porte une liste `equipements` (10 au plus), `equipement` garde le texte joint pour les anciennes versions. Nouveau type `canal.equipement` : un technicien ou un responsable ajoute des équipements à un chantier ouvert. Équipements connus d'un client déduits de ses chantiers (casse et accents ignorés), ancien texte compté comme une étiquette sans découpage. Tests : admission, suggestions du seul client, orthographe reprise, anciens chantiers.
+- Appli Android : champ à étiquettes dans Nouveau chantier (Entrée ou virgule, propositions du client, étiquette nouvelle à liseré orange), bouton Infos dans le fil pour voir et ajouter des équipements, ligne « a ajouté l'équipement » dans le fil.
+- Console : affiche la liste des équipements d'un chantier créé avec la nouvelle version (pas encore les ajouts en cours).
+
 ### Pointage brouillon (ADR 0018)
 - Cœur : type `pointage.brouillon`, une journée sans chantier, modifiable ou supprimable par son auteur ; rattachée plus tard par une `pointage.journee` qui la cite (`brouillon`), une seule fois. Les brouillons ouverts comptent dans les heures (`brouillon`, `note` dans `Journee`). Tests : admission, modification, rattachement unique, suppression, brouillon d'un autre, calcul des heures.
 - Appli Android : « Sans chantier » en tête du choix Pointer, saisie du brouillon avec note, ligne en pointillé « À rattacher » et bandeau dans Ma semaine, feuille Rattacher / Modifier / Supprimer, « Créer un chantier » puis rattacher (responsable). Export : chantier « À rattacher ».

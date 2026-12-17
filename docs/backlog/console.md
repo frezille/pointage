@@ -6,3 +6,5 @@
 - Recherche dans le texte des fils.
 - Anciens pointages à 7 boutons (type `pointage`) dans les heures.
 - Chargement par morceaux (`depuis`) si le journal devient gros : aujourd'hui, tout est renvoyé à chaque rafraîchissement (30 s).
+
+- Équipements (ADR 0019) : afficher les ajouts `canal.equipement` dans le détail d'un chantier ; retirer ou renommer une étiquette mal tapée (type à définir, responsable).

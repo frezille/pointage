@@ -44,13 +44,24 @@ import org.pointage.app.Vue
 
 private val MOTIFS = listOf("Dépannage", "Maintenance", "Installation", "Mise en service")
 
-/** Écran plein de création d'un chantier : client (obligatoire, avec suggestions), équipement, motif. */
+/** Écran plein de création d'un chantier : client (obligatoire, avec suggestions), équipements en étiquettes, motif. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NouveauChantier(etat: Etat) {
     val cf = couleursFil()
     var client by remember { mutableStateOf("") }
-    var equipement by remember { mutableStateOf("") }
+    var equipements by remember { mutableStateOf(listOf<String>()) }
+    var saisieEq by remember { mutableStateOf("") }
+    // Étiquettes inconnues du client au moment de l'ajout : liseré orange.
+    var nouvelles by remember { mutableStateOf(setOf<String>()) }
+    val propositions = remember(client, saisieEq, equipements) { etat.suggestionsEquipements(client, saisieEq, equipements) }
+    val ajouterEq = { t: String ->
+        val neuve = etat.suggestionsEquipements(client, t, equipements).nouveau
+        val apres = etat.ajouterEtiquette(client, equipements, t)
+        if (neuve != null) apres.lastOrNull()?.takeIf { it !in equipements }?.let { nouvelles = nouvelles + it }
+        equipements = apres
+        saisieEq = ""
+    }
     var motif by remember { mutableStateOf("") }
     val saisie = client.trim().lowercase()
     val suggestions = if (saisie.isEmpty()) emptyList() else
@@ -73,7 +84,7 @@ fun NouveauChantier(etat: Etat) {
                 Box(
                     Modifier.fillMaxWidth().height(52.dp).clip(RoundedCornerShape(26.dp))
                         .background(if (actif) Orange else cf.creerOff)
-                        .clickable(enabled = actif) { etat.creerChantier(client, equipement, motif) },
+                        .clickable(enabled = actif) { etat.creerChantier(client, etat.ajouterEtiquette(client, equipements, saisieEq), motif) },
                     contentAlignment = Alignment.Center,
                 ) {
                     Text("Créer", color = if (actif) Color.White else cf.creerOffTexte, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
@@ -103,7 +114,15 @@ fun NouveauChantier(etat: Etat) {
                     }
                 }
             }
-            Champ(equipement, { equipement = it.take(200) }, libelle = "Équipement", indice = "Machine, ligne, armoire…")
+            Column {
+                Libelle("Équipements")
+                ChampEtiquettes(
+                    equipements, saisieEq, propositions, { saisieEq = it }, ajouterEq,
+                    { i -> equipements = equipements.filterIndexed { j, _ -> j != i } },
+                    indice = "Machine, ligne, armoire…", client = client, nouvelles = nouvelles,
+                )
+                Text("Entrée ou virgule pour ajouter. Plusieurs possibles.", Modifier.padding(start = 4.dp, top = 4.dp), color = cf.gris, fontSize = 12.sp)
+            }
             Column {
                 Libelle("Motif")
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

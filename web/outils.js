@@ -68,7 +68,7 @@ export function chantiers(evs) {
   for (const e of evs) {
     const c = e.corps || {};
     if (e.type === "canal.creation")
-      m.set(e.hash, { id: e.hash, client: c.client || "?", detail: [c.equipement, c.motif, c.site].filter(Boolean).join(" · "), clos: false, dernier: e.ts });
+      m.set(e.hash, { id: e.hash, client: c.client || "?", detail: [Array.isArray(c.equipements) ? c.equipements.join(", ") : c.equipement, c.motif, c.site].filter(Boolean).join(" · "), clos: false, dernier: e.ts });
     else if (c.canal && m.has(c.canal)) {
       const ch = m.get(c.canal);
       if (e.type === "canal.cloture") ch.clos = true;
