@@ -196,7 +196,8 @@ private fun Bulle(
             }
         }
         "message.photo" -> Rangee(moi, qui, quand(ts), deplie) {
-            BullePhoto(etat, moi, envoye, c.optString("fichier"), c.optString("legende"), bascule)
+            BullePhoto(etat, moi, envoye, c.optString("fichier"), c.optString("legende"),
+                if (moi) "Vous" else etat.nom(auteur), quand(ts), bascule)
         }
         "message.texte" -> Rangee(moi, qui, quand(ts), deplie) {
             Message(moi, envoye, c.optString("texte"), inconnu = false, bascule)
@@ -282,9 +283,10 @@ private fun StatutPhoto(envoye: Boolean, modifier: Modifier) {
     }
 }
 
-/** Photo aux coins arrondis dans la bulle ; au toucher de la photo, plein écran ; légende dessous. */
+/** Photo aux coins arrondis dans la bulle ; au toucher de la photo, la visionneuse plein écran ; légende dessous. */
 @Composable
-private fun BullePhoto(etat: Etat, moi: Boolean, envoye: Boolean, fichier: String, legende: String, bascule: () -> Unit) {
+private fun BullePhoto(etat: Etat, moi: Boolean, envoye: Boolean, fichier: String, legende: String,
+                       auteur: String, heure: String, bascule: () -> Unit) {
     val contexte = androidx.compose.ui.platform.LocalContext.current
     // Relue quand la synchro a fini (etat.occupe repasse à faux) : la photo téléchargée apparaît.
     val vignette = remember(fichier, etat.occupe) { lirePhoto(contexte, fichier, 400) }
@@ -312,11 +314,8 @@ private fun BullePhoto(etat: Etat, moi: Boolean, envoye: Boolean, fichier: Strin
     }
     if (plein) {
         val grande = remember(fichier) { lirePhoto(contexte, fichier, 1600) }
-        androidx.compose.ui.window.Dialog({ plein = false }) {
-            if (grande != null) androidx.compose.foundation.Image(
-                grande.asImageBitmap(), "Photo", Modifier.fillMaxWidth().clickable { plein = false },
-            )
-        }
+        if (grande != null) Visionneuse(grande, auteur, heure, legende) { plein = false }
+        else androidx.compose.runtime.LaunchedEffect(Unit) { plein = false }
     }
 }
 

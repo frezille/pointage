@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### Photos en plein écran
+- Appli Android : toucher une photo du fil l'ouvre en plein écran sur fond noir, avec l'auteur, l'heure et la légende. Pincer ou toucher deux fois pour zoomer (×5 au plus), glisser pour se déplacer ; sans zoom, glisser vers le bas ferme. Un toucher masque ou affiche les infos. Sans nouvelle dépendance.
+
 ### Boîte à mémoire courte et métriques (ADR 0015)
 - Boîte : les photos expirent après `POINTAGE_BOITE_FICHIERS_JOURS` jours (30 par défaut, 0 = jamais), purge toutes les heures ; une photo purgée répond 410. Les messages et pointages ne sont jamais purgés. Les photos déjà déposées comptent à partir de la mise à jour.
 - Appli : une photo expirée dans la boîte n'y est plus redemandée ; elle reste attendue du nœud. À déployer avec la boîte (l'ancienne appli prend le 410 pour une erreur de synchro).
