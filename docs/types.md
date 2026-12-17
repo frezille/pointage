@@ -26,7 +26,8 @@ Référence des types du journal (format v2). Les règles d'admission font foi d
 | `canal.cloture`, `canal.reouverture` | responsable | `canal` |
 | `pointage` | terrain | `evenement` (7 boutons), `canal`, `lieu` au départ |
 | `oubli` | terrain | `evenement`, `heure_reelle`, `motif`, `canal`, `lieu` |
-| `pointage.journee` | terrain | voir ci-dessous |
+| `pointage.journee` | terrain | voir ci-dessous ; `brouillon` (facultatif) : rattache ce brouillon, une fois (ADR 0018) |
+| `pointage.brouillon` | terrain (le sien) | ADR 0018 : corps d'une journée sans `canal`, `note` facultative ; `remplace` (brouillon d'origine ouvert) pour le modifier, avec `annule: true` pour le supprimer |
 | `message.texte` | terrain | `canal` (chantier non clôturé), `texte` (1 à 2000 caractères), `apercu` |
 | `message.photo` | terrain | `canal` (chantier non clôturé), `fichier` (SHA-256 hex minuscule, 64 car.), `taille` (1 à 5 242 880 octets), `legende` (facultative, 500 car. au plus), `apercu`. Le fichier voyage à part (`PUT /api/fichiers/{hash}`), l'événement ne porte que la référence. |
 | `correction` | terrain (le sien) ou responsable | `ref`, `motif`, puis `heure_reelle` ou `annule` (pointage), `remplace` ou `annule` (journée) |

@@ -89,6 +89,9 @@ pub struct Journee {
     pub sur_site_min: i64,
     pub corrige: bool,
     pub motifs: Vec<String>,
+    /// Pointage brouillon pas encore rattaché (ADR 0018) : `canal` est vide.
+    pub brouillon: bool,
+    pub note: String,
 }
 
 #[derive(uniffi::Record)]
@@ -118,6 +121,8 @@ impl From<heures::Journee> for Journee {
             pause_min: j.pause_min,
             corrige: j.corrige,
             motifs: j.motifs,
+            brouillon: j.brouillon,
+            note: j.note,
         }
     }
 }
@@ -382,6 +387,26 @@ impl Appareil {
             .filter(|j| j.canal == canal)
             .map(Journee::from)
             .collect())
+    }
+
+    /// Rattache un de mes brouillons ouverts à un chantier (ADR 0018) : publie
+    /// la journée correspondante. Renvoie son hash.
+    pub fn rattacher_brouillon(&self, brouillon: String, canal: String) -> R<String> {
+        let moi = self.cle_publique();
+        let b = self
+            .journees_de(Some(&moi))?
+            .into_iter()
+            .find(|j| j.brouillon && j.hash == brouillon)
+            .ok_or("brouillon inconnu".to_string())?;
+        Ok(self
+            .j()
+            .emettre("pointage.journee", b.corps_rattachement(&canal))?)
+    }
+
+    /// Supprime un de mes brouillons : un brouillon qui l'annule, rien ne s'efface.
+    pub fn supprimer_brouillon(&self, brouillon: String) -> R<String> {
+        let corps = serde_json::json!({"remplace": brouillon, "annule": true, "apercu": "Brouillon supprimé"});
+        Ok(self.j().emettre("pointage.brouillon", corps)?)
     }
 
     /// Totaux des journées de cet appareil dont le départ tombe dans [debut, fin[.

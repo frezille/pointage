@@ -280,10 +280,37 @@ class Etat(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
     }
 
-    /** Émet canal.creation puis ouvre le fil du nouveau canal (son identifiant est le hash de l'événement). */
-    fun creerChantier(client: String, equipement: String, motif: String) = lancer {
+    /**
+     * Brouillon à rattacher au chantier que l'on crée depuis la feuille Rattacher
+     * (ADR 0018). Remis à null en quittant l'écran Nouveau chantier.
+     */
+    var brouillonARattacher by mutableStateOf<String?>(null)
+
+    /** Rattache un de mes brouillons à un chantier : le cœur publie la journée correspondante. */
+    fun rattacher(brouillon: String, canal: String) = lancer {
+        withContext(Dispatchers.IO) { appareil.rattacherBrouillon(brouillon, canal) }
+        withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
+    }
+
+    /** Supprime un de mes brouillons par un événement qui l'annule (rien ne s'efface). */
+    fun supprimerBrouillon(brouillon: String) = lancer {
+        withContext(Dispatchers.IO) { appareil.supprimerBrouillon(brouillon) }
+        withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
+    }
+
+    /**
+     * Émet canal.creation puis ouvre le fil du nouveau canal (son identifiant est le hash de l'événement).
+     * Venu de la feuille Rattacher, le brouillon en attente y est rattaché aussitôt.
+     */
+    fun creerChantier(client: String, equipement: String, motif: String) {
+        val brouillon = brouillonARattacher
+        creerPuisRattacher(client, equipement, motif, brouillon)
+    }
+
+    private fun creerPuisRattacher(client: String, equipement: String, motif: String, brouillon: String?) = lancer {
         val corps = JSONObject().put("client", client.trim()).put("equipement", equipement.trim()).put("motif", motif.trim())
         val canal = withContext(Dispatchers.IO) { appareil.emettre("canal.creation", corps.toString()) }
+        if (brouillon != null) withContext(Dispatchers.IO) { appareil.rattacherBrouillon(brouillon, canal) }
         withContext(Dispatchers.Main) { vue = Vue.Fil(canal) }
         withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
     }

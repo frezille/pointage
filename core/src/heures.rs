@@ -19,6 +19,9 @@ pub struct Journee {
     pub pause_min: i64,
     pub corrige: bool,
     pub motifs: Vec<String>,
+    /// Pointage brouillon pas encore rattaché (ADR 0018) : `canal` est vide.
+    pub brouillon: bool,
+    pub note: String,
 }
 
 impl Journee {
@@ -26,7 +29,7 @@ impl Journee {
         Some(Self {
             hash: hash.to_string(),
             auteur: auteur.as_str()?.to_string(),
-            canal: c["canal"].as_str()?.to_string(),
+            canal: c["canal"].as_str().unwrap_or("").to_string(),
             jour: c["jour"].as_str()?.to_string(),
             depart: c["depart"]["heure"].as_i64()?,
             lieu_depart: c["depart"]["lieu"].as_str()?.to_string(),
@@ -37,11 +40,32 @@ impl Journee {
             pause_min: c["pause_min"].as_i64()?,
             corrige: false,
             motifs: vec![],
+            brouillon: c.get("canal").is_none(),
+            note: c["note"].as_str().unwrap_or("").to_string(),
         })
     }
 
     pub fn amplitude_min(&self) -> i64 {
         (self.retour - self.depart) / 60_000
+    }
+
+    /// Corps de la `pointage.journee` qui rattache ce brouillon à `canal` :
+    /// mêmes horaires, le chantier en plus, et le renvoi au brouillon.
+    pub fn corps_rattachement(&self, canal: &str) -> Value {
+        let s = self.sur_site_min();
+        let mut c = json!({
+            "canal": canal, "brouillon": self.hash, "jour": self.jour,
+            "depart": {"heure": self.depart, "lieu": self.lieu_depart},
+            "retour": {"heure": self.retour, "lieu": self.lieu_retour},
+            "trajet_aller_min": self.trajet_aller_min,
+            "trajet_retour_min": self.trajet_retour_min,
+            "pause_min": self.pause_min,
+            "apercu": format!("Pointage {}h{:02} sur site", s / 60, s % 60),
+        });
+        if !self.note.is_empty() {
+            c["note"] = json!(self.note);
+        }
+        c
     }
 
     /// Temps sur site : jamais saisi, toujours calculé.
@@ -52,20 +76,46 @@ impl Journee {
 
 /// Journées d'un auteur (ou de tous), corrections appliquées (remplace ou
 /// annule), par départ. `evs` : événements décodés, dans l'ordre du journal.
+/// Les brouillons ouverts y figurent (`brouillon`) : ils comptent dans les heures.
 pub fn journees_effectives(evs: &[Value], auteur: Option<&str>) -> Vec<Journee> {
     let mut liste: Vec<(Journee, bool)> = vec![];
     for e in evs {
         let hash = e["hash"].as_str().unwrap_or("");
+        let c = &e["corps"];
+        let sien = auteur.is_none_or(|a| e["auteur"] == a);
         match e["type"].as_str() {
-            Some("pointage.journee") if auteur.is_none_or(|a| e["auteur"] == a) => {
-                if let Some(j) = Journee::depuis(hash, &e["auteur"], &e["corps"]) {
+            Some("pointage.journee") if sien => {
+                // Le rattachement remplace le brouillon par cette journée.
+                if let Some(b) = c["brouillon"].as_str() {
+                    fermer(&mut liste, b);
+                }
+                if let Some(j) = Journee::depuis(hash, &e["auteur"], c) {
                     liste.push((j, false));
                 }
             }
+            Some("pointage.brouillon") if sien => match c["remplace"].as_str() {
+                None => {
+                    if let Some(j) = Journee::depuis(hash, &e["auteur"], c) {
+                        liste.push((j, false));
+                    }
+                }
+                Some(orig) if c["annule"] == true => fermer(&mut liste, orig),
+                Some(orig) => {
+                    let Some((j, _)) = liste
+                        .iter_mut()
+                        .find(|(j, _)| j.brouillon && j.hash == orig)
+                    else {
+                        continue;
+                    };
+                    if let Some(r) = Journee::depuis(orig, &e["auteur"], c) {
+                        *j = r;
+                    }
+                }
+            },
             Some("correction") => {
-                let c = &e["corps"];
-                let Some((j, annulee)) =
-                    liste.iter_mut().find(|(j, _)| c["ref"] == j.hash.as_str())
+                let Some((j, annulee)) = liste
+                    .iter_mut()
+                    .find(|(j, _)| !j.brouillon && c["ref"] == j.hash.as_str())
                 else {
                     continue;
                 };
@@ -97,6 +147,15 @@ pub fn journees_effectives(evs: &[Value], auteur: Option<&str>) -> Vec<Journee> 
         .collect();
     out.sort_by_key(|j| j.depart);
     out
+}
+
+/// Retire un brouillon de la liste : rattaché ou supprimé.
+fn fermer(liste: &mut [(Journee, bool)], brouillon: &str) {
+    for (j, ferme) in liste.iter_mut() {
+        if j.brouillon && j.hash == brouillon {
+            *ferme = true;
+        }
+    }
 }
 
 /// Totaux en minutes. Un trajet est qualifié par son lieu : domicile (pas du
@@ -202,5 +261,52 @@ mod tests {
         let js = journees_effectives(&evs, Some("Q"));
         assert_eq!(js[0].trajet_retour_min, 40);
         assert!(!js[0].corrige && js[0].motifs.is_empty());
+    }
+
+    #[test]
+    fn brouillons_comptes_modifies_supprimes_puis_rattaches() {
+        let m = 60_000;
+        let brouillon = |hash: &str, jour: &str| {
+            let mut e = journee(hash, jour, T0, T0 + 510 * m, 30, 30, 45, "atelier");
+            e["type"] = json!("pointage.brouillon");
+            e["corps"].as_object_mut().unwrap().remove("canal");
+            e["corps"]["note"] = json!("client à confirmer");
+            e
+        };
+        let mut evs = vec![
+            brouillon("b1", "2026-12-16"),
+            brouillon("b2", "2026-12-17"),
+            brouillon("b3", "2026-12-18"),
+        ];
+        let js = journees_effectives(&evs, Some("Q"));
+        assert_eq!(js.len(), 3);
+        assert!(js[0].brouillon && js[0].canal.is_empty() && js[0].note == "client à confirmer");
+
+        // b1 modifié (pause 30), b2 supprimé, b3 rattaché par une journée.
+        let mut modif = brouillon("b1m", "2026-12-16");
+        modif["corps"]["remplace"] = json!("b1");
+        modif["corps"]["pause_min"] = json!(30);
+        evs.push(modif);
+        evs.push(json!({"hash":"b2a","auteur":"Q","type":"pointage.brouillon","corps":{"remplace":"b2","annule":true}}));
+        let mut r = journee("j3", "2026-12-18", T0, T0 + 510 * m, 30, 30, 45, "atelier");
+        r["corps"]["brouillon"] = json!("b3");
+        evs.push(r);
+        // Une correction ne vise jamais un brouillon.
+        evs.push(json!({"hash":"c1","auteur":"Q","type":"correction","corps":{"ref":"b1","motif":"x","annule":true}}));
+
+        let js = journees_effectives(&evs, Some("Q"));
+        assert_eq!(js.len(), 2);
+        let b1 = js.iter().find(|j| j.brouillon).unwrap();
+        assert_eq!((b1.hash.as_str(), b1.pause_min), ("b1", 30));
+        let j3 = js.iter().find(|j| !j.brouillon).unwrap();
+        assert_eq!((j3.hash.as_str(), j3.canal.as_str()), ("j3", "A"));
+        assert_eq!(totaux(&js).sur_site, 2 * 510 - 60 - 60 - 30 - 45);
+        let c = b1.corps_rattachement("A");
+        assert_eq!(
+            (c["brouillon"].as_str(), c["canal"].as_str()),
+            (Some("b1"), Some("A"))
+        );
+        let r = Journee::depuis("x", &json!("Q"), &c).unwrap();
+        assert!(!r.brouillon && r.sur_site_min() == b1.sur_site_min());
     }
 }

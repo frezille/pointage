@@ -316,14 +316,15 @@ function panneau() {
     <div class="t"><b>${esc(nom(cle))} · ${quand}</b><small class="discret">${js.length} pointage${js.length > 1 ? "s" : ""}</small></div></div>
     <div class="form">${js.map((j) => {
       const ch = chantier(j.canal), ev = D.evenements.find((e) => e.hash === j.hash);
-      return `<div class="lab">${esc(O.jourLisible(j.jour))} · ${esc(ch?.client || "?")}</div>
+      return `<div class="lab">${esc(O.jourLisible(j.jour))} · ${esc(j.brouillon ? "À rattacher" : ch?.client || "?")}</div>
       <div class="total"><div><small>Temps sur site</small><span class="gr">${O.hmc(j.sur_site_min) || "0h00"}</span></div><div><small>Amplitude</small><span class="pt2">${O.hmc(j.amplitude_min)}</span></div></div>
       <div class="carte"><div class="kv"><span>Départ</span><span>${O.heure(j.depart)} · ${esc(O.lieu(j.lieu_depart).toLowerCase())}</span></div>
         <div class="kv"><span>Retour</span><span>${O.heure(j.retour)} · ${esc(O.lieu(j.lieu_retour).toLowerCase())}</span></div>
         <div class="kv"><span>Trajets</span><span>${j.trajet_aller_min} + ${j.trajet_retour_min} min</span></div><div class="kv"><span>Pause</span><span>${j.pause_min} min</span></div></div>
       ${j.corrige ? `<div class="carte"><div class="kv"><span>Corrigé</span><span>${esc(j.motifs.join(", "))}</span></div></div>` : ""}
       <div class="carte"><div class="kv"><span>Signé par</span><span>${esc(nom(j.auteur))}</span></div><div class="kv"><span>Reçu par le nœud</span><span>${ev ? dateCourte(ev.recu_le) + " " + hhmm(ev.recu_le) : "?"}</span></div></div>
-      <button class="btn2" data-act="voirfil" data-c="${esc(j.canal)}">Voir dans le fil</button>`;
+      ${j.note ? `<div class="carte"><div class="kv"><span>Note</span><span>${esc(j.note)}</span></div></div>` : ""}
+      ${j.brouillon ? "" : `<button class="btn2" data-act="voirfil" data-c="${esc(j.canal)}">Voir dans le fil</button>`}`;
     }).join("")}</div></aside>`;
 }
 
@@ -365,7 +366,8 @@ function telecharger(nomFichier, texte) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
-const libelleChantier = (id) => { const c = chantier(id); return c ? c.client + (c.detail ? " · " + c.detail : "") : "?"; };
+// Un brouillon (ADR 0018) n'a pas encore de chantier.
+const libelleChantier = (id) => { if (!id) return "À rattacher"; const c = chantier(id); return c ? c.client + (c.detail ? " · " + c.detail : "") : "?"; };
 
 function rapport() {
   const c = chantier(st.canal);

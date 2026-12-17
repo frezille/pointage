@@ -2,6 +2,12 @@
 
 ## Non publié
 
+### Pointage brouillon (ADR 0018)
+- Cœur : type `pointage.brouillon`, une journée sans chantier, modifiable ou supprimable par son auteur ; rattachée plus tard par une `pointage.journee` qui la cite (`brouillon`), une seule fois. Les brouillons ouverts comptent dans les heures (`brouillon`, `note` dans `Journee`). Tests : admission, modification, rattachement unique, suppression, brouillon d'un autre, calcul des heures.
+- Appli Android : « Sans chantier » en tête du choix Pointer, saisie du brouillon avec note, ligne en pointillé « À rattacher » et bandeau dans Ma semaine, feuille Rattacher / Modifier / Supprimer, « Créer un chantier » puis rattacher (responsable). Export : chantier « À rattacher ».
+- Console : un brouillon s'affiche « À rattacher » dans les heures et l'export CSV, avec sa note.
+- Compatibilité : un nœud ou un téléphone pas encore à jour archive les brouillons sans les compter, sans bloquer la synchro.
+
 ### Boîte à mémoire courte et métriques (ADR 0015)
 - Boîte : les photos expirent après `POINTAGE_BOITE_FICHIERS_JOURS` jours (30 par défaut, 0 = jamais), purge toutes les heures ; une photo purgée répond 410. Les messages et pointages ne sont jamais purgés. Les photos déjà déposées comptent à partir de la mise à jour.
 - Appli : une photo expirée dans la boîte n'y est plus redemandée ; elle reste attendue du nœud. À déployer avec la boîte (l'ancienne appli prend le 410 pour une erreur de synchro).

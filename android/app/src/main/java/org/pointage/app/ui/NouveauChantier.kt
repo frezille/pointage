@@ -26,6 +26,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -55,8 +56,13 @@ fun NouveauChantier(etat: Etat) {
     val suggestions = if (saisie.isEmpty()) emptyList() else
         etat.clientsConnus().filter { it.lowercase().contains(saisie) && it.lowercase() != saisie }
     val actif = client.isNotBlank() && !etat.occupe
+    // Le brouillon en attente ne vaut que pour cette visite de l'écran.
+    DisposableEffect(Unit) { onDispose { etat.brouillonARattacher = null } }
     Scaffold(
-        topBar = { BarreHaute("Nouveau chantier", null, { etat.vue = Vue.Chantiers }, etat, synchro = false) },
+        topBar = {
+            BarreHaute("Nouveau chantier", if (etat.brouillonARattacher != null) "Puis rattacher le brouillon" else null,
+                { etat.vue = if (etat.brouillonARattacher != null) Vue.Semaine else Vue.Chantiers }, etat, synchro = false)
+        },
         containerColor = cf.fond,
         bottomBar = {
             Box(

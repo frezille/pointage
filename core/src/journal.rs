@@ -67,7 +67,7 @@ const LIEUX_JOURNEE: [&str; 3] = ["atelier", "domicile", "autre"];
 /// Les types qui donnent ou retirent des droits (entreprise, invitation, invitation.annulation, membre,
 /// membre.role, membre.exclusion, boite.cle) sont ici :
 /// ils ne peuvent jamais passer pour un type inconnu.
-const TYPES_CONNUS: [&str; 16] = [
+const TYPES_CONNUS: [&str; 17] = [
     "entreprise",
     "invitation",
     "invitation.annulation",
@@ -82,6 +82,7 @@ const TYPES_CONNUS: [&str; 16] = [
     "correction",
     "oubli",
     "pointage.journee",
+    "pointage.brouillon",
     "message.texte",
     "message.photo",
 ];
@@ -621,7 +622,11 @@ impl Journal {
             }
             "pointage.journee" if ctx.terrain => {
                 self.valider_journee(ctx.auteur, corps, None)?;
+                if let Some(b) = corps.get("brouillon") {
+                    self.brouillon_ouvert(ctx.auteur, b)?;
+                }
             }
+            "pointage.brouillon" if ctx.terrain => self.admettre_brouillon(ctx.auteur, corps)?,
             "message.texte" if ctx.terrain => {
                 if !self.canal_existe(&corps["canal"])? {
                     return Err("message : canal inconnu".into());
@@ -754,57 +759,108 @@ impl Journal {
         if !self.canal_existe(&corps["canal"])? {
             return Err("journée : canal inconnu".into());
         }
+        valider_horaires(corps)?;
         let jour = corps["jour"].as_str().unwrap_or("");
-        let b = jour.as_bytes();
-        let format_ok = b.len() == 10
-            && b[4] == b'-'
-            && b[7] == b'-'
-            && b.iter()
-                .enumerate()
-                .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit());
-        if !format_ok {
-            return Err("journée : jour au format AAAA-MM-JJ".into());
-        }
-        let borne = |cle: &str| -> Result<(i64, &str), String> {
-            let heure = corps[cle]["heure"]
-                .as_i64()
-                .ok_or(format!("journée : heure de {cle} requise"))?;
-            let lieu = corps[cle]["lieu"].as_str().unwrap_or("");
-            if !LIEUX_JOURNEE.contains(&lieu) {
-                return Err(format!(
-                    "journée : lieu de {cle} (atelier, domicile, autre)"
-                ));
-            }
-            Ok((heure, lieu))
-        };
-        let (depart, _) = borne("depart")?;
-        let (retour, _) = borne("retour")?;
-        let duree = |cle: &str| -> Result<i64, String> {
-            corps[cle]
-                .as_i64()
-                .filter(|m| (0..=1440).contains(m))
-                .ok_or(format!("journée : {cle} entre 0 et 1440"))
-        };
-        let hors_site =
-            duree("trajet_aller_min")? + duree("trajet_retour_min")? + duree("pause_min")?;
-        let amplitude = (retour - depart) / 60_000;
-        if amplitude <= 0 || amplitude > 1440 {
-            return Err("journée : le retour suit le départ, dans les 24 h".into());
-        }
-        if hors_site >= amplitude {
-            return Err("journée : trajets et pause dépassent l'amplitude".into());
-        }
-        if let Some(n) = corps.get("note")
-            && n.as_str().map(|t| t.chars().count() > 500).unwrap_or(true)
-        {
-            return Err("journée : note de 500 caractères au plus".into());
-        }
         if self.journee_existe(auteur, jour, corps["canal"].as_str().unwrap_or(""), exclure)? {
             return Err("journée déjà saisie pour ce chantier : corrige la première".into());
         }
         Ok(())
     }
 
+    /// Pointage brouillon (ADR 0018) : une journée sans chantier, rattachée plus
+    /// tard par une `pointage.journee` qui la cite. `remplace` (hash du brouillon
+    /// d'origine) le modifie, ou l'annule avec `annule: true`.
+    fn admettre_brouillon(&self, auteur: &str, corps: &Value) -> Result<(), String> {
+        if corps.get("canal").is_some() {
+            return Err("brouillon : sans chantier".into());
+        }
+        if let Some(r) = corps.get("remplace") {
+            self.brouillon_ouvert(auteur, r)?;
+            if corps["annule"] == true {
+                return Ok(());
+            }
+        }
+        valider_horaires(corps)
+    }
+
+    /// Le brouillon d'origine `h`, du même auteur, ni annulé ni déjà rattaché.
+    fn brouillon_ouvert(&self, auteur: &str, h: &Value) -> Result<(), String> {
+        let h = h.as_str().unwrap_or("");
+        let orig = self
+            .charge_de(h)?
+            .filter(|o| o["type"] == "pointage.brouillon" && o["corps"].get("remplace").is_none())
+            .ok_or("brouillon inconnu")?;
+        if orig["auteur"] != auteur {
+            return Err("on ne touche qu'à ses propres brouillons".into());
+        }
+        let ferme: i64 = self
+            .db
+            .query_row(
+                "SELECT COUNT(*) FROM evenements WHERE
+                   (type='pointage.brouillon' AND json_extract(charge,'$.corps.remplace')=?1
+                     AND json_extract(charge,'$.corps.annule')=1)
+                   OR (type='pointage.journee' AND json_extract(charge,'$.corps.brouillon')=?1)",
+                [h],
+                |r| r.get(0),
+            )
+            .map_err(|e| e.to_string())?;
+        if ferme > 0 {
+            return Err("brouillon déjà rattaché ou supprimé".into());
+        }
+        Ok(())
+    }
+}
+
+/// Jour, horaires, lieux et durées d'une journée ou d'un brouillon.
+fn valider_horaires(corps: &Value) -> Result<(), String> {
+    let jour = corps["jour"].as_str().unwrap_or("");
+    let b = jour.as_bytes();
+    let format_ok = b.len() == 10
+        && b[4] == b'-'
+        && b[7] == b'-'
+        && b.iter()
+            .enumerate()
+            .all(|(i, c)| i == 4 || i == 7 || c.is_ascii_digit());
+    if !format_ok {
+        return Err("journée : jour au format AAAA-MM-JJ".into());
+    }
+    let borne = |cle: &str| -> Result<(i64, &str), String> {
+        let heure = corps[cle]["heure"]
+            .as_i64()
+            .ok_or(format!("journée : heure de {cle} requise"))?;
+        let lieu = corps[cle]["lieu"].as_str().unwrap_or("");
+        if !LIEUX_JOURNEE.contains(&lieu) {
+            return Err(format!(
+                "journée : lieu de {cle} (atelier, domicile, autre)"
+            ));
+        }
+        Ok((heure, lieu))
+    };
+    let (depart, _) = borne("depart")?;
+    let (retour, _) = borne("retour")?;
+    let duree = |cle: &str| -> Result<i64, String> {
+        corps[cle]
+            .as_i64()
+            .filter(|m| (0..=1440).contains(m))
+            .ok_or(format!("journée : {cle} entre 0 et 1440"))
+    };
+    let hors_site = duree("trajet_aller_min")? + duree("trajet_retour_min")? + duree("pause_min")?;
+    let amplitude = (retour - depart) / 60_000;
+    if amplitude <= 0 || amplitude > 1440 {
+        return Err("journée : le retour suit le départ, dans les 24 h".into());
+    }
+    if hors_site >= amplitude {
+        return Err("journée : trajets et pause dépassent l'amplitude".into());
+    }
+    if let Some(n) = corps.get("note")
+        && n.as_str().map(|t| t.chars().count() > 500).unwrap_or(true)
+    {
+        return Err("journée : note de 500 caractères au plus".into());
+    }
+    Ok(())
+}
+
+impl Journal {
     /// Une journée non annulée du même auteur, même jour, même chantier.
     fn journee_existe(
         &self,
@@ -1734,6 +1790,136 @@ pub(crate) mod tests {
         c["depart"]["lieu"] = json!("lune");
         let b = ev(&kt, &ct, 2, Some(&h(&a)), "pointage.journee", c);
         assert!(j.ajouter(&b.0, &b.1).is_err(), "lieu inconnu");
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn brouillon_modifie_puis_rattache_une_seule_fois() {
+        let (mut j, d, kt, ct, prec, canal) = chantier_ouvert();
+        let ret = H7 + 585 * 60_000;
+        let mut corps = journee(&canal, "2026-12-16", H7, ret, 30, 30, 45);
+        corps.as_object_mut().unwrap().remove("canal");
+        corps["note"] = json!("Compresseur, client à confirmer");
+        let avec_canal = ev(
+            &kt,
+            &ct,
+            1,
+            Some(&prec),
+            "pointage.brouillon",
+            journee(&canal, "2026-12-16", H7, ret, 0, 0, 0),
+        );
+        assert!(
+            j.ajouter(&avec_canal.0, &avec_canal.1)
+                .unwrap_err()
+                .contains("sans chantier")
+        );
+        let mut trop = corps.clone();
+        trop["pause_min"] = json!(600);
+        let x = ev(&kt, &ct, 1, Some(&prec), "pointage.brouillon", trop);
+        assert!(j.ajouter(&x.0, &x.1).unwrap_err().contains("amplitude"));
+        let b = ev(
+            &kt,
+            &ct,
+            1,
+            Some(&prec),
+            "pointage.brouillon",
+            corps.clone(),
+        );
+        j.ajouter(&b.0, &b.1).unwrap();
+
+        // Modification : cite le brouillon d'origine, jamais une modification.
+        let mut modif = corps.clone();
+        modif["remplace"] = json!(h(&b));
+        modif["pause_min"] = json!(30);
+        let m = ev(&kt, &ct, 2, Some(&h(&b)), "pointage.brouillon", modif);
+        j.ajouter(&m.0, &m.1).unwrap();
+        let mut faux = corps.clone();
+        faux["remplace"] = json!(h(&m));
+        let x = ev(&kt, &ct, 3, Some(&h(&m)), "pointage.brouillon", faux);
+        assert!(
+            j.ajouter(&x.0, &x.1)
+                .unwrap_err()
+                .contains("brouillon inconnu")
+        );
+
+        // Rattachement : une vraie journée qui cite le brouillon, une seule fois.
+        let mut jr = journee(&canal, "2026-12-16", H7, ret, 30, 30, 30);
+        jr["brouillon"] = json!(h(&b));
+        let r = ev(&kt, &ct, 3, Some(&h(&m)), "pointage.journee", jr.clone());
+        j.ajouter(&r.0, &r.1).unwrap();
+        jr["jour"] = json!("2026-12-17");
+        let x = ev(&kt, &ct, 4, Some(&h(&r)), "pointage.journee", jr);
+        assert!(j.ajouter(&x.0, &x.1).unwrap_err().contains("déjà rattaché"));
+        let x = ev(
+            &kt,
+            &ct,
+            4,
+            Some(&h(&r)),
+            "pointage.brouillon",
+            json!({"remplace":h(&b),"annule":true}),
+        );
+        assert!(j.ajouter(&x.0, &x.1).unwrap_err().contains("déjà rattaché"));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn brouillon_d_un_autre_intouchable_et_annulation() {
+        // Comme chantier_ouvert, en gardant la clé du responsable.
+        let (mut j, d, k, cle, dernier) = entreprise_adoptee();
+        let i = invitation(&k, &cle, 2, &dernier, "TECH-0001", "technicien");
+        j.ajouter(&i.0, &i.1).unwrap();
+        let c = ev(
+            &k,
+            &cle,
+            3,
+            Some(&h(&i)),
+            "canal.creation",
+            json!({"client":"C"}),
+        );
+        j.ajouter(&c.0, &c.1).unwrap();
+        let canal = h(&c);
+        let (kt, ct) = appareil();
+        let m = ev(
+            &kt,
+            &ct,
+            0,
+            None,
+            "membre",
+            json!({"code":"TECH-0001","nom":"Bob"}),
+        );
+        j.ajouter(&m.0, &m.1).unwrap();
+        let prec = h(&m);
+        let ret = H7 + 585 * 60_000;
+        let mut corps = journee(&canal, "2026-12-16", H7, ret, 30, 30, 45);
+        corps.as_object_mut().unwrap().remove("canal");
+        let b = ev(&kt, &ct, 1, Some(&prec), "pointage.brouillon", corps);
+        j.ajouter(&b.0, &b.1).unwrap();
+        let x = ev(
+            &k,
+            &cle,
+            4,
+            Some(&canal),
+            "pointage.brouillon",
+            json!({"remplace":h(&b),"annule":true}),
+        );
+        assert!(
+            j.ajouter(&x.0, &x.1)
+                .unwrap_err()
+                .contains("propres brouillons")
+        );
+        let a = ev(
+            &kt,
+            &ct,
+            2,
+            Some(&h(&b)),
+            "pointage.brouillon",
+            json!({"remplace":h(&b),"annule":true}),
+        );
+        j.ajouter(&a.0, &a.1).unwrap();
+        let mut jr = journee(&canal, "2026-12-16", H7, ret, 30, 30, 30);
+        jr["brouillon"] = json!(h(&b));
+        let x = ev(&kt, &ct, 3, Some(&h(&a)), "pointage.journee", jr);
+        assert!(j.ajouter(&x.0, &x.1).unwrap_err().contains("supprimé"));
         std::fs::remove_dir_all(d).unwrap();
     }
 

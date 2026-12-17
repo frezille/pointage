@@ -53,8 +53,9 @@ fun ExporterHeures(etat: Etat, lundi: LocalDate, toutes: List<Journee>, fermer: 
     val js = toutes.filter { periode.contient(it) }.sortedBy { it.depart }
     val prenom = etat.noms[etat.moi].orEmpty()
     val chantiers = etat.chantiers().associate { it.id to it }
+    // Un brouillon (ADR 0018) n'a pas encore de chantier.
     val libelle = { id: String ->
-        chantiers[id]?.let { c -> listOf(c.client, c.detail).filter { it.isNotBlank() }.joinToString(" · ") } ?: "Chantier"
+        if (id.isEmpty()) "À rattacher" else chantiers[id]?.let { c -> listOf(c.client, c.detail).filter { it.isNotBlank() }.joinToString(" · ") } ?: "Chantier"
     }
     ModalBottomSheet(
         onDismissRequest = fermer, containerColor = cf.feuille, scrimColor = cf.voile,
