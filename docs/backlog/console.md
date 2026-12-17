@@ -7,4 +7,5 @@
 - Anciens pointages à 7 boutons (type `pointage`) dans les heures.
 - Chargement par morceaux (`depuis`) si le journal devient gros : aujourd'hui, tout est renvoyé à chaque rafraîchissement (30 s).
 
-- Équipements (ADR 0019) : afficher les ajouts `canal.equipement` dans le détail d'un chantier ; retirer ou renommer une étiquette mal tapée (type à définir, responsable).
+- Équipements (ADR 0019) : retirer ou renommer une étiquette mal tapée (type à définir, responsable).
+- Liste des clients (ADR 0020) : écran pour voir, renommer ou fusionner les clients (reporté par l'utilisateur le 17 déc.).

@@ -42,7 +42,8 @@ import androidx.compose.ui.unit.sp
 import org.pointage.app.Etat
 import org.pointage.app.Vue
 
-private val MOTIFS = listOf("Dépannage", "Maintenance", "Installation", "Mise en service")
+/** Motifs proposés, à la création comme dans la feuille Infos. */
+val MOTIFS = listOf("Dépannage", "Maintenance", "Installation", "Mise en service")
 
 /** Écran plein de création d'un chantier : client (obligatoire, avec suggestions), équipements en étiquettes, motif. */
 @OptIn(ExperimentalLayoutApi::class)

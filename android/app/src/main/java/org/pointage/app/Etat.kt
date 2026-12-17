@@ -18,6 +18,7 @@ import org.json.JSONObject
 import uniffi.pointage_ffi.Appareil
 import uniffi.pointage_ffi.Envoi
 import uniffi.pointage_ffi.Journee
+import uniffi.pointage_ffi.FicheChantier
 import uniffi.pointage_ffi.SuggestionsEquipements
 
 /** Écran affiché. Pas de bibliothèque de navigation : un état suffit. */
@@ -52,8 +53,8 @@ class Etat(app: Application) : AndroidViewModel(app) {
     var entreprise by mutableStateOf(appareil.entreprise())
         private set
     var evenements by mutableStateOf<List<JSONObject>>(emptyList())
-    /** Équipements de chaque chantier, calculés par le cœur (ADR 0019). */
-    var equipements by mutableStateOf<Map<String, List<String>>>(emptyMap())
+    /** Fiche de chaque chantier (client, motif, équipements), corrections appliquées par le cœur. */
+    var fiches by mutableStateOf<Map<String, FicheChantier>>(emptyMap())
         private set
     /** Hash de mes événements déjà partis (nœud ou boîte). */
     var envoyes by mutableStateOf<Set<String>>(emptySet())
@@ -121,7 +122,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
     private fun recharger() {
         val tab = JSONArray(appareil.evenementsJson())
         evenements = (0 until tab.length()).map { tab.getJSONObject(it) }
-        equipements = appareil.equipementsDesChantiers()
+        fiches = appareil.fichesChantiers()
         envoyes = appareil.statutsEnvoi().toSet()
         val membres = appareil.membres()
         noms = membres.associate { it.cle to it.nom }
@@ -318,9 +319,8 @@ class Etat(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
     }
 
-    /** Clients déjà connus, d'après les canal.creation, sans doublon. */
-    fun clientsConnus(): List<String> = evenements.filter { it.optString("type") == "canal.creation" }
-        .mapNotNull { it.optJSONObject("corps")?.optString("client")?.takeIf { c -> c.isNotBlank() } }.distinct()
+    /** Clients déjà connus, corrections comprises, sans doublon (cœur). */
+    fun clientsConnus(): List<String> = runCatching { appareil.clientsConnus() }.getOrDefault(emptyList())
 
     /** Étiquettes après ajout de la saisie : nettoyage et doublons réglés par le cœur. */
     fun ajouterEtiquette(client: String, liste: List<String>, saisie: String): List<String> =
@@ -329,9 +329,16 @@ class Etat(app: Application) : AndroidViewModel(app) {
     fun suggestionsEquipements(client: String, saisie: String, deja: List<String>): SuggestionsEquipements =
         runCatching { appareil.suggestionsEquipements(client, saisie, deja) }.getOrDefault(SuggestionsEquipements(emptyList(), null))
 
-    /** Ajout d'équipements en cours de chantier, par un technicien ou un responsable. */
-    fun ajouterEquipements(canal: String, noms: List<String>) = lancer {
-        withContext(Dispatchers.IO) { appareil.ajouterEquipements(canal, noms) }
+    /**
+     * Feuille Infos : publie ce qui change, rien d'autre. Client (responsable) et motif
+     * par canal.modification (ADR 0020), équipements ajoutés par canal.equipement (ADR 0019).
+     */
+    fun enregistrerChantier(canal: String, client: String?, motif: String?, nouveaux: List<String>, ensuite: () -> Unit) = lancer {
+        withContext(Dispatchers.IO) {
+            if (client != null || motif != null) appareil.modifierChantier(canal, client, motif)
+            if (nouveaux.isNotEmpty()) appareil.ajouterEquipements(canal, nouveaux)
+        }
+        withContext(Dispatchers.Main) { ensuite() }
         withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
     }
 
@@ -610,8 +617,8 @@ class Etat(app: Application) : AndroidViewModel(app) {
             val ts = e.optLong("ts")
             when (e.optString("type")) {
                 "canal.creation" -> m[e.getString("hash")] = Chantier(
-                    e.getString("hash"), c.optString("client"),
-                    listOf(equipements[e.getString("hash")].orEmpty().joinToString(", "), c.optString("motif"))
+                    e.getString("hash"), fiches[e.getString("hash")]?.client ?: c.optString("client"),
+                    fiches[e.getString("hash")]?.let { f -> listOf(f.equipements.joinToString(", "), f.motif) }.orEmpty()
                         .filter { it.isNotBlank() }.joinToString(" · "),
                     false, ts,
                 )

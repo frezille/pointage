@@ -93,12 +93,6 @@ fun Fil(etat: Etat, canal: String) {
     Scaffold(
         topBar = { BarreHaute(chantier?.client ?: "Chantier", chantier?.detail, { etat.vue = Vue.Chantiers }, etat) {
             if (chantier != null) IconButton({ infos = true }) { Icon(Pictos.info, "Infos du chantier") }
-            if (etat.role == "responsable" && chantier != null) {
-                TextButton({ etat.cloturer(canal, !chantier.clos) }, enabled = !etat.occupe,
-                    colors = ButtonDefaults.textButtonColors(contentColor = Color.White)) {
-                    Text(if (chantier.clos) "Rouvrir" else "Clôturer")
-                }
-            }
         } },
         bottomBar = { if (chantier?.clos == false) BarreSaisie(etat, canal) else Text("Chantier clôturé.", Modifier.navigationBarsPadding().padding(16.dp)) },
     ) { p ->
@@ -131,7 +125,7 @@ fun Fil(etat: Etat, canal: String) {
 private fun jourDe(e: JSONObject): LocalDate = Instant.ofEpochMilli(e.optLong("ts")).atZone(zone).toLocalDate()
 
 private fun estSysteme(e: JSONObject?) =
-    e?.optString("type") in setOf("canal.creation", "canal.cloture", "canal.reouverture", "canal.equipement", "correction", "membre.role")
+    e?.optString("type") in setOf("canal.creation", "canal.cloture", "canal.reouverture", "canal.equipement", "canal.modification", "correction", "membre.role")
 
 /** Barre du bas : message, et le gros bouton Pointer tant que le champ est vide. */
 @Composable
@@ -187,7 +181,7 @@ private fun Bulle(
     val bascule = { deplie = !deplie }
     when (e.optString("type")) {
         "correction" -> Systeme(phraseCorrection(etat, e, parHash[c.optString("ref")]), ts, deplie, bascule)
-        "canal.creation", "canal.cloture", "canal.reouverture", "canal.equipement", "membre.role" ->
+        "canal.creation", "canal.cloture", "canal.reouverture", "canal.equipement", "canal.modification", "membre.role" ->
             Systeme(AnnotatedString(apercu(etat, e, vous = true)), ts, deplie, bascule)
         "pointage.journee" -> {
             val j = journees[hash]

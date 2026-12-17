@@ -141,19 +141,18 @@ pub fn connus_du_client(evs: &[Value], client: &str) -> Vec<Connu> {
     if k_client.is_empty() {
         return vec![];
     }
-    let chantiers = par_chantier(evs);
+    // Client corrigé compris (ADR 0020) : une faute de frappe réparée rejoint le bon client.
+    let fiches = crate::chantiers::fiches(evs);
     // clé → (nom, nombre de chantiers, rang du dernier chantier)
     let mut m: HashMap<String, (String, u32, usize)> = HashMap::new();
     for (rang, e) in evs.iter().enumerate() {
-        if e["type"] != "canal.creation"
-            || cle(e["corps"]["client"].as_str().unwrap_or("")) != k_client
-        {
+        let Some(f) = fiches.get(e["hash"].as_str().unwrap_or("")) else {
+            continue;
+        };
+        if e["type"] != "canal.creation" || cle(&f.client) != k_client {
             continue;
         }
-        let noms = chantiers
-            .get(e["hash"].as_str().unwrap_or(""))
-            .cloned()
-            .unwrap_or_default();
+        let noms = f.equipements.clone();
         for n in noms {
             let x = m.entry(cle(&n)).or_insert((n.clone(), 0, rang));
             x.0 = n;

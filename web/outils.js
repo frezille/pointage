@@ -62,19 +62,28 @@ export function csv(journees, nom, chantier) {
   return [t, ...lignes].map((l) => l.map(cellule).join(";")).join("\r\n") + "\r\n";
 }
 
-/** Chantiers d'après le journal : création, clôture, réouverture. */
+/** Chantiers d'après le journal : création, corrections (ADR 0019, 0020), clôture, réouverture. */
 export function chantiers(evs) {
   const m = new Map();
   for (const e of evs) {
     const c = e.corps || {};
-    if (e.type === "canal.creation")
-      m.set(e.hash, { id: e.hash, client: c.client || "?", detail: [Array.isArray(c.equipements) ? c.equipements.join(", ") : c.equipement, c.motif, c.site].filter(Boolean).join(" · "), clos: false, dernier: e.ts });
-    else if (c.canal && m.has(c.canal)) {
+    if (e.type === "canal.creation") {
+      const eq = Array.isArray(c.equipements) ? c.equipements : [c.equipement].filter(Boolean);
+      m.set(e.hash, { id: e.hash, client: c.client || "?", eq, motif: c.motif, site: c.site, clos: false, dernier: e.ts });
+    } else if (c.canal && m.has(c.canal)) {
       const ch = m.get(c.canal);
       if (e.type === "canal.cloture") ch.clos = true;
       if (e.type === "canal.reouverture") ch.clos = false;
+      if (e.type === "canal.modification") {
+        if (typeof c.client === "string") ch.client = c.client;
+        if (typeof c.motif === "string") ch.motif = c.motif;
+      }
+      if (e.type === "canal.equipement" && Array.isArray(c.ajoute))
+        for (const n of c.ajoute) if (!ch.eq.some((x) => x.toLowerCase() === String(n).toLowerCase())) ch.eq.push(String(n));
       ch.dernier = Math.max(ch.dernier, e.ts);
     }
   }
-  return [...m.values()].sort((a, b) => b.dernier - a.dernier);
+  return [...m.values()]
+    .map(({ eq, motif, site, ...ch }) => ({ ...ch, detail: [eq.join(", "), motif, site].filter(Boolean).join(" · ") }))
+    .sort((a, b) => b.dernier - a.dernier);
 }

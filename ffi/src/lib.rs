@@ -3,6 +3,7 @@
 //! Les événements passent en JSON (org.json est fourni par Android).
 
 use pointage_core::boite;
+use pointage_core::chantiers;
 use pointage_core::equipements;
 use pointage_core::heures;
 use pointage_core::journal::{self, Journal};
@@ -71,6 +72,14 @@ pub struct Membre {
     pub retire_le: Option<i64>,
     /// Rôle tenu avant le retrait (« noeud » pour un nœud retiré).
     pub role_avant: Option<String>,
+}
+
+/// Fiche d'un chantier, corrections appliquées (ADR 0019, ADR 0020).
+#[derive(uniffi::Record)]
+pub struct FicheChantier {
+    pub client: String,
+    pub motif: String,
+    pub equipements: Vec<String>,
 }
 
 /// Un équipement connu chez un client (ADR 0019).
@@ -426,9 +435,35 @@ impl Appareil {
         Ok(self.j().emettre("pointage.brouillon", corps)?)
     }
 
-    /// Équipements de chaque chantier (hash → noms), anciens chantiers compris (ADR 0019).
-    pub fn equipements_des_chantiers(&self) -> R<std::collections::HashMap<String, Vec<String>>> {
-        Ok(equipements::par_chantier(&self.j().evenements()?))
+    /// Fiche de chaque chantier (hash → client, motif, équipements), anciens chantiers compris.
+    pub fn fiches_chantiers(&self) -> R<std::collections::HashMap<String, FicheChantier>> {
+        Ok(chantiers::fiches(&self.j().evenements()?)
+            .into_iter()
+            .map(|(h, f)| {
+                let fiche = FicheChantier {
+                    client: f.client,
+                    motif: f.motif,
+                    equipements: f.equipements,
+                };
+                (h, fiche)
+            })
+            .collect())
+    }
+
+    /// Clients connus, corrections comprises, sans doublon, le plus récent d'abord.
+    pub fn clients_connus(&self) -> R<Vec<String>> {
+        Ok(chantiers::clients_connus(&self.j().evenements()?))
+    }
+
+    /// Corrige le client (responsable) ou le motif d'un chantier ouvert (ADR 0020).
+    pub fn modifier_chantier(
+        &self,
+        canal: String,
+        client: Option<String>,
+        motif: Option<String>,
+    ) -> R<String> {
+        let corps = chantiers::corps_modification(&canal, client.as_deref(), motif.as_deref());
+        Ok(self.j().emettre("canal.modification", corps)?)
     }
 
     /// Équipements du client qui contiennent la saisie, et l'étiquette nouvelle éventuelle.
