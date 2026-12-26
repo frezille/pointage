@@ -73,7 +73,37 @@ class Etat(app: Application) : AndroidViewModel(app) {
     var message by mutableStateOf<String?>(null)
     var occupe by mutableStateOf(false)
         private set
-    var vue by mutableStateOf<Vue>(Vue.Chantiers)
+    private var vueCourante by mutableStateOf<Vue>(Vue.Chantiers)
+    /** Écrans visités avant celui-ci : le retour revient où l'on était, quel que soit le chemin. */
+    private val pile = mutableListOf<Vue>()
+
+    /** Écran affiché. Y affecter un autre écran l'empile : le retour y reviendra. */
+    var vue: Vue
+        get() = vueCourante
+        set(v) {
+            if (v == vueCourante) return
+            pile.add(vueCourante)
+            vueCourante = v
+        }
+
+    /** Changement d'onglet (barre basse) : les onglets sont des racines, la pile repart de zéro. */
+    fun onglet(v: Vue) { pile.clear(); vueCourante = v }
+
+    /** Remplace l'écran courant sans l'empiler (ex. après la création d'un chantier). */
+    fun remplacer(v: Vue) { vueCourante = v }
+
+    /** Retour général : l'écran précédent, sinon Chantiers. Faux s'il n'y a plus où revenir (on quitte l'appli). */
+    fun retour(): Boolean {
+        val precedent = pile.removeLastOrNull()
+        if (precedent != null) { vueCourante = precedent; return true }
+        if (vueCourante == Vue.Chantiers) return false
+        vueCourante = Vue.Chantiers
+        return true
+    }
+
+    /** Dernière semaine regardée (lundi, AAAA-MM-JJ) et position de la liste : gardées en quittant l'onglet. */
+    var lundiSemaine by mutableStateOf<String?>(null)
+    val defilementSemaine = androidx.compose.foundation.lazy.LazyListState()
 
     /** Dernier événement vu (hash) par chantier, gardé sur ce téléphone seulement. */
     var vus by mutableStateOf<Map<String, String>>(emptyMap())
@@ -315,7 +345,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
     private fun creerPuisRattacher(client: String, equipements: List<String>, motif: String, brouillon: String?) = lancer {
         val canal = withContext(Dispatchers.IO) { appareil.creerChantier(client, equipements, motif) }
         if (brouillon != null) withContext(Dispatchers.IO) { appareil.rattacherBrouillon(brouillon, canal) }
-        withContext(Dispatchers.Main) { vue = Vue.Fil(canal) }
+        withContext(Dispatchers.Main) { remplacer(Vue.Fil(canal)) }
         withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
     }
 

@@ -91,7 +91,7 @@ fun Fil(etat: Etat, canal: String) {
     val clavier = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     LaunchedEffect(clavier) { if (clavier && evs.isNotEmpty()) liste.scrollToItem(maxOf(0, liste.layoutInfo.totalItemsCount - 1)) }
     Scaffold(
-        topBar = { BarreHaute(chantier?.client ?: "Chantier", chantier?.detail, { etat.vue = Vue.Chantiers }, etat) {
+        topBar = { BarreHaute(chantier?.client ?: "Chantier", chantier?.detail, { etat.retour() }, etat) {
             if (chantier != null) IconButton({ infos = true }) { Icon(Pictos.info, "Infos du chantier") }
         } },
         bottomBar = { if (chantier?.clos == false) BarreSaisie(etat, canal) else Text("Chantier clôturé.", Modifier.navigationBarsPadding().padding(16.dp)) },

@@ -71,7 +71,7 @@ fun Saisie(etat: Etat, canal: String, corrige: Journee?, jourInitial: String? = 
     // Pointage brouillon (ADR 0018) : sans chantier ; `corrige` est alors le brouillon modifié.
     val brouillon = canal.isEmpty()
     var note by rememberSaveable { mutableStateOf(corrige?.note.orEmpty()) }
-    val retour_ = { etat.vue = if (brouillon) Vue.Semaine else Vue.Fil(canal) }
+    val retour_ = { etat.retour(); Unit }
 
     val d = LocalDate.parse(jour)
     val instant = { min: Int, lendemain: Boolean ->

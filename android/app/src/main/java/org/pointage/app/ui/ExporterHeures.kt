@@ -75,11 +75,21 @@ fun ExporterHeures(etat: Etat, lundi: LocalDate, toutes: List<Journee>, fermer: 
             Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(fermer, Modifier.weight(1f).height(44.dp), shape = RoundedCornerShape(22.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = cf.champ, contentColor = cf.texte)) { Text("Fermer", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
-                Button({
+                // Le fichier est établi sur l'appareil, puis ouvert dans l'appli installée ou partagé : toujours un geste.
+                val produire = {
                     val f = fichierExport(contexte, prenom, periode, if (pdf) "pdf" else "csv")
                     if (pdf) pdf(prenom, etat.entreprise.orEmpty(), periode, js, totauxDe(etat, periode), libelle, LocalDate.now(), f)
                     else ecrireCsv(f, csv(js, prenom, libelle))
-                    partager(contexte, f, if (pdf) "application/pdf" else "text/csv")
+                    f to (if (pdf) "application/pdf" else "text/csv")
+                }
+                Button({
+                    val (f, type) = produire()
+                    if (!ouvrir(contexte, f, type)) android.widget.Toast.makeText(contexte, "Aucune appli pour ouvrir ce fichier : utilise Partager.", android.widget.Toast.LENGTH_LONG).show()
+                }, Modifier.weight(1f).height(44.dp), shape = RoundedCornerShape(22.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = cf.champ, contentColor = cf.texte)) { Text("Ouvrir", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+                Button({
+                    val (f, type) = produire()
+                    partager(contexte, f, type)
                 }, Modifier.weight(1f).height(44.dp), shape = RoundedCornerShape(22.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Color.White)) { Text("Partager", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
             }

@@ -39,14 +39,7 @@ fun Appli(etat: Etat) {
             is Vue.Fil -> Fil(etat, v.canal)
             is Vue.Saisie -> Saisie(etat, v.canal, v.corrige, v.jour)
         }
-        BackHandler(enabled = etat.vue != Vue.Chantiers) {
-            etat.vue = when (val v = etat.vue) {
-                // Un brouillon n'a pas de fil : retour à la semaine.
-                is Vue.Saisie -> if (v.canal.isEmpty()) Vue.Semaine else Vue.Fil(v.canal)
-                is Vue.Parametres -> v.depuis
-                else -> Vue.Chantiers
-            }
-        }
+        BackHandler(enabled = etat.vue != Vue.Chantiers) { etat.retour() }
     }
 }
 
@@ -56,9 +49,9 @@ fun BarreBasse(etat: Etat) {
     val cf = couleursFil()
     val total = etat.chantiers().sumOf { etat.nonLus(it.id) }
     Row(Modifier.fillMaxWidth().background(cf.barreBasse).navigationBarsPadding()) {
-        Onglet("Chantiers", Pictos.chat, etat.vue == Vue.Chantiers, total, Modifier.weight(1f)) { etat.vue = Vue.Chantiers }
-        Onglet("Semaine", Pictos.semaine, etat.vue == Vue.Semaine, 0, Modifier.weight(1f)) { etat.vue = Vue.Semaine }
-        Onglet("Équipe", Pictos.equipe, etat.vue == Vue.Equipe, 0, Modifier.weight(1f)) { etat.vue = Vue.Equipe }
+        Onglet("Chantiers", Pictos.chat, etat.vue == Vue.Chantiers, total, Modifier.weight(1f)) { etat.onglet(Vue.Chantiers) }
+        Onglet("Semaine", Pictos.semaine, etat.vue == Vue.Semaine, 0, Modifier.weight(1f)) { etat.onglet(Vue.Semaine) }
+        Onglet("Équipe", Pictos.equipe, etat.vue == Vue.Equipe, 0, Modifier.weight(1f)) { etat.onglet(Vue.Equipe) }
     }
 }
 
