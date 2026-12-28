@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import android.app.TimePickerDialog
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -67,6 +68,10 @@ fun Saisie(etat: Etat, canal: String, corrige: Journee?, jourInitial: String? = 
     var retourMin by rememberSaveable { mutableIntStateOf(modele?.trajetRetourMin?.toInt() ?: 30) }
     var pause by rememberSaveable { mutableIntStateOf(modele?.pauseMin?.toInt() ?: 45) }
     var motif by rememberSaveable { mutableStateOf("") }
+    // Pointage brouillon (ADR 0018) : sans chantier ; `corrige` est alors le brouillon modifié.
+    val brouillon = canal.isEmpty()
+    var note by rememberSaveable { mutableStateOf(corrige?.note.orEmpty()) }
+    val retour_ = { etat.vue = if (brouillon) Vue.Semaine else Vue.Fil(canal) }
 
     val d = LocalDate.parse(jour)
     val instant = { min: Int, lendemain: Boolean ->
@@ -78,13 +83,18 @@ fun Saisie(etat: Etat, canal: String, corrige: Journee?, jourInitial: String? = 
     val chantier = etat.chantiers().firstOrNull { it.id == canal }
 
     Scaffold(topBar = {
-        BarreHaute(if (corrige != null) "Corriger le pointage" else "Nouveau pointage", chantier?.client,
-            { etat.vue = Vue.Fil(canal) }, etat)
+        val titre = when {
+            brouillon -> if (corrige != null) "Modifier le brouillon" else "Pointage brouillon"
+            corrige != null -> "Corriger le pointage"
+            else -> "Nouveau pointage"
+        }
+        BarreHaute(titre, if (brouillon) "Sans chantier" else chantier?.client, retour_, etat)
     }) { p ->
         Column(
             Modifier.padding(p).verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
+            if (brouillon) EncadreBrouillon()
             Champ("Jour") {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Pas("−") { jour = d.minusDays(1).toString() }
@@ -121,27 +131,51 @@ fun Saisie(etat: Etat, canal: String, corrige: Journee?, jourInitial: String? = 
             }
             if (lendemain) Text("Retour avant le départ : compté le lendemain.", color = MaterialTheme.colorScheme.error)
             if (surSite <= 0) Text("Trajets et pause dépassent l'amplitude.", color = MaterialTheme.colorScheme.error)
-            if (corrige != null) Champ(motif, { motif = it }, Modifier.fillMaxWidth(), libelle = "Motif de la correction")
+            if (brouillon) Champ(note, { note = it.take(500) }, Modifier.fillMaxWidth(), libelle = "Note", indice = "Où, pour qui… (facultatif)")
+            else if (corrige != null) Champ(motif, { motif = it }, Modifier.fillMaxWidth(), libelle = "Motif de la correction")
             etat.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Button(
                 onClick = {
                     val corps = JSONObject()
-                        .put("canal", canal).put("jour", jour)
+                        .put("jour", jour)
                         .put("depart", JSONObject().put("heure", instant(depart, false)).put("lieu", lieuDepart))
                         .put("retour", JSONObject().put("heure", instant(retour, lendemain)).put("lieu", lieuRetour))
                         .put("trajet_aller_min", aller).put("trajet_retour_min", retourMin).put("pause_min", pause)
                         .put("apercu", "Pointage ${hm(surSite.toLong())} sur site")
-                    val fini = { etat.vue = Vue.Fil(canal) }
-                    if (corrige == null) etat.emettre("pointage.journee", corps, fini)
+                    val fini = retour_
+                    if (brouillon) {
+                        if (note.isNotBlank()) corps.put("note", note.trim())
+                        if (corrige != null) corps.put("remplace", corrige.hash)
+                        etat.emettre("pointage.brouillon", corps, fini)
+                    } else if (corrige == null) etat.emettre("pointage.journee", corps.put("canal", canal), fini)
                     else etat.emettre("correction",
-                        JSONObject().put("ref", corrige.hash).put("motif", motif.trim()).put("remplace", corps), fini)
+                        JSONObject().put("ref", corrige.hash).put("motif", motif.trim()).put("remplace", corps.put("canal", canal)), fini)
                 },
-                enabled = surSite > 0 && !etat.occupe && (corrige == null || motif.isNotBlank()),
+                enabled = surSite > 0 && !etat.occupe && (brouillon || corrige == null || motif.isNotBlank()),
                 modifier = Modifier.fillMaxWidth().height(56.dp),
                 shape = RoundedCornerShape(16.dp),
-            ) { Text(if (corrige != null) "Corriger" else "Publier dans le fil", fontSize = 17.sp) }
+            ) {
+                val libelle = when {
+                    brouillon -> "Enregistrer le brouillon"
+                    corrige != null -> "Corriger"
+                    else -> "Publier dans le fil"
+                }
+                Text(libelle, fontSize = 17.sp)
+            }
         }
     }
+}
+
+/** Rappel en tête d'un brouillon : pointillé orange, comme sa ligne dans la semaine. */
+@Composable
+private fun EncadreBrouillon() {
+    val cf = couleursFil()
+    Text(
+        "Sans chantier pour l'instant. Tu le rattaches quand tu sais où, depuis « Ma semaine ».",
+        Modifier.fillMaxWidth().background(fondBrouillon(), RoundedCornerShape(12.dp)).pointille(Orange, 12.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        color = cf.texte, fontSize = 14.sp,
+    )
 }
 
 @Composable

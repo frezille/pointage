@@ -2,6 +2,22 @@
 
 ## Non publié
 
+### Correction du chantier (ADR 0020)
+- Cœur : type `canal.modification` pour corriger le motif (tout membre de terrain) ou le client (responsable) d'un chantier ouvert ; fiche du chantier calculée dans le cœur (`fiches_chantiers`, `clients_connus`), la dernière correction l'emporte. Tests : admission, droits, chantier clôturé, fiche, clients sans doublon.
+- Appli Android : la feuille Infos (ⓘ) regroupe client, motif et équipements avec Enregistrer ; Clôturer et Rouvrir passent en bas de cette feuille et quittent la barre du fil. Les corrections s'affichent dans le fil.
+- Console : client, motif et équipements suivent les corrections et les ajouts.
+
+### Équipements en étiquettes (ADR 0019)
+- Cœur : `canal.creation` porte une liste `equipements` (10 au plus), `equipement` garde le texte joint pour les anciennes versions. Nouveau type `canal.equipement` : un technicien ou un responsable ajoute des équipements à un chantier ouvert. Équipements connus d'un client déduits de ses chantiers (casse et accents ignorés), ancien texte compté comme une étiquette sans découpage. Tests : admission, suggestions du seul client, orthographe reprise, anciens chantiers.
+- Appli Android : champ à étiquettes dans Nouveau chantier (Entrée ou virgule, propositions du client, étiquette nouvelle à liseré orange), bouton Infos dans le fil pour voir et ajouter des équipements, ligne « a ajouté l'équipement » dans le fil.
+- Console : affiche la liste des équipements d'un chantier.
+
+### Pointage brouillon (ADR 0018)
+- Cœur : type `pointage.brouillon`, une journée sans chantier, modifiable ou supprimable par son auteur ; rattachée plus tard par une `pointage.journee` qui la cite (`brouillon`), une seule fois. Les brouillons ouverts comptent dans les heures (`brouillon`, `note` dans `Journee`). Tests : admission, modification, rattachement unique, suppression, brouillon d'un autre, calcul des heures.
+- Appli Android : « Sans chantier » en tête du choix Pointer, saisie du brouillon avec note, ligne en pointillé « À rattacher » et bandeau dans Ma semaine, feuille Rattacher / Modifier / Supprimer, « Créer un chantier » puis rattacher (responsable). Export : chantier « À rattacher ».
+- Console : un brouillon s'affiche « À rattacher » dans les heures et l'export CSV, avec sa note.
+- Compatibilité : un nœud ou un téléphone pas encore à jour archive les brouillons sans les compter, sans bloquer la synchro.
+
 ### Boîte à mémoire courte et métriques (ADR 0015)
 - Boîte : les photos expirent après `POINTAGE_BOITE_FICHIERS_JOURS` jours (30 par défaut, 0 = jamais), purge toutes les heures ; une photo purgée répond 410. Les messages et pointages ne sont jamais purgés. Les photos déjà déposées comptent à partir de la mise à jour.
 - Appli : une photo expirée dans la boîte n'y est plus redemandée ; elle reste attendue du nœud. À déployer avec la boîte (l'ancienne appli prend le 410 pour une erreur de synchro).

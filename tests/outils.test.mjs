@@ -35,6 +35,14 @@ const evs = [
 ];
 const ch = O.chantiers(evs);
 assert.deepEqual(ch.map((c) => [c.id, c.clos, c.detail]), [["a", false, "Pompe"], ["b", false, ""]]);
+// Équipements en liste, ajouts et corrections (ADR 0019, 0020).
+const evs2 = [
+  { type: "canal.creation", hash: "c", ts: 1, corps: { client: "interep", motif: "Dépannage", equipement: "P2 · P3", equipements: ["P2", "P3"] } },
+  { type: "canal.equipement", hash: "d", ts: 2, corps: { canal: "c", ajoute: ["p2", "Armoire"] } },
+  { type: "canal.modification", hash: "e", ts: 3, corps: { canal: "c", client: "Interep" } },
+  { type: "canal.modification", hash: "f", ts: 4, corps: { canal: "c", motif: "Maintenance" } },
+];
+assert.deepEqual(O.chantiers(evs2).map((c) => [c.client, c.detail]), [["Interep", "P2, P3, Armoire · Maintenance"]]);
 // Date lisible d'un pointage dans les aperçus.
 assert.equal(O.jourLisible("2026-12-08"), "mar. 8 déc.");
 assert.equal(O.jourLisible("2026-12-09"), "mer. 9 déc.");

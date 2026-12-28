@@ -41,7 +41,8 @@ fun Appli(etat: Etat) {
         }
         BackHandler(enabled = etat.vue != Vue.Chantiers) {
             etat.vue = when (val v = etat.vue) {
-                is Vue.Saisie -> Vue.Fil(v.canal)
+                // Un brouillon n'a pas de fil : retour à la semaine.
+                is Vue.Saisie -> if (v.canal.isEmpty()) Vue.Semaine else Vue.Fil(v.canal)
                 is Vue.Parametres -> v.depuis
                 else -> Vue.Chantiers
             }
