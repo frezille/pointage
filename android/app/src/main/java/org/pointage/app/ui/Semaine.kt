@@ -38,6 +38,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -64,8 +66,15 @@ private val fJourMois = DateTimeFormatter.ofPattern("d MMM", Locale.FRANCE)
 private val fJourLong = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.FRANCE)
 private val Rouge = Color(0xFFC62828)
 
-/** « 7 h 30 », « 55 min » : durée de la maquette de la semaine. */
-private fun duree(min: Long): String = if (min < 60) "$min min" else hmEspace(min)
+/** Une icône suivie d'une durée : le détail des heures sans mots. `description` est lue par le lecteur d'écran. */
+@Composable
+private fun Puce(cf: CouleursFil, icone: androidx.compose.ui.graphics.vector.ImageVector, description: String, minutes: Long) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+        Icon(icone, null, Modifier.size(16.dp), tint = cf.gris)
+        Text(hmEspace(minutes), Modifier.semantics { contentDescription = "$description ${hmEspace(minutes)}" },
+            color = cf.gris, fontSize = 13.sp, style = tnum, maxLines = 1)
+    }
+}
 
 /** « 7 – 13 déc. » ou « 29 déc. – 4 janv. » quand la semaine chevauche deux mois. */
 private fun plage(lundi: LocalDate): String {
@@ -94,8 +103,7 @@ fun Semaine(etat: Etat) {
     var brouillon by rememberSaveable { mutableStateOf<String?>(null) }
     var rattacher by rememberSaveable { mutableStateOf(false) }
     val debut = LocalDate.parse(lundi)
-    val ms = { d: LocalDate -> d.atStartOfDay(zone).toInstant().toEpochMilli() }
-    val t = etat.appareil.mesTotaux(ms(debut), ms(debut.plusDays(7)))
+    val t = etat.appareil.mesTotaux(debut.toString(), debut.plusDays(7).toString())
     val toutes = etat.appareil.mesJournees()
     val parJour = toutes.groupBy { it.jour }
     val noms = etat.chantiers().associate { it.id to it }
@@ -110,7 +118,7 @@ fun Semaine(etat: Etat) {
     ) { p ->
         Box(Modifier.padding(p).fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
-                Entete(cf, debut, semaine.size, t.surSite, t.trajetAtelier, t.trajetDomicile, t.trajetAutre, t.pause,
+                Entete(cf, debut, semaine.size, t.total, t.surSite, t.trajetAtelier, t.trajetDomicile, t.trajetAutre,
                     { aller(debut.minusWeeks(1)) }, { aller(debut.plusWeeks(1)) })
                 if (brouillons.isNotEmpty()) ARattacher(cf, brouillons.size) {
                     val b = brouillons.first()
@@ -131,7 +139,7 @@ fun Semaine(etat: Etat) {
                 }, state = defilement, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 72.dp)) {
                     jours.forEach { d ->
                         val js = parJour[d.toString()].orEmpty()
-                        item(key = "j$d") { EnteteJour(cf, d, js.sumOf { it.surSiteMin }) { choix = d.toString() } }
+                        item(key = "j$d") { EnteteJour(cf, d, js.sumOf { it.totalMin }) { choix = d.toString() } }
                         if (js.isEmpty()) item(key = "r$d") { Rien(cf) { choix = d.toString() } }
                         else js.forEach { j ->
                             item(key = j.hash) {
@@ -268,7 +276,7 @@ private fun Modifier.wrapCentre(): Modifier = this.then(Modifier.padding(vertica
 
 @Composable
 private fun Entete(
-    cf: CouleursFil, lundi: LocalDate, jours: Int, surSite: Long, depot: Long, domicile: Long, autres: Long, pause: Long,
+    cf: CouleursFil, lundi: LocalDate, jours: Int, total: Long, surSite: Long, depot: Long, domicile: Long, autres: Long,
     precedente: () -> Unit, suivante: () -> Unit,
 ) {
     Column(Modifier.fillMaxWidth().background(cf.bande)) {
@@ -283,12 +291,16 @@ private fun Entete(
             }
             Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.Bottom,
                 horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(hmEspace(surSite), color = cf.texte, fontSize = 28.sp, fontWeight = FontWeight.Bold, style = tnum)
-                Text("sur site · $jours jour${if (jours > 1) "s" else ""}", color = cf.gris, fontSize = 13.sp)
+                Text(hmEspace(total), color = cf.texte, fontSize = 28.sp, fontWeight = FontWeight.Bold, style = tnum)
+                Text("$jours jour${if (jours > 1) "s" else ""}", color = cf.gris, fontSize = 13.sp)
             }
-            val trajets = "Trajets dépôt ${duree(depot)} · domicile ${duree(domicile)}" +
-                if (autres > 0) " · autres ${duree(autres)}" else ""
-            Text("$trajets\nPauses ${duree(pause)}", Modifier.padding(top = 2.dp), color = cf.gris, fontSize = 13.sp, style = tnum)
+            // Ce qui s'additionne : sur site + trajets = total. La pause est déjà retirée, elle figure sur chaque pointage.
+            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Puce(cf, Pictos.horloge, "Sur site", surSite)
+                Puce(cf, Pictos.depot, "Trajets depuis le dépôt", depot)
+                Puce(cf, Pictos.domicile, "Trajets depuis le domicile", domicile)
+                if (autres > 0) Puce(cf, Pictos.trajet, "Autres trajets", autres)
+            }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(cf.trait))
     }
@@ -303,14 +315,14 @@ private fun Bouton(texte: String, description: String, cf: CouleursFil, action: 
 }
 
 @Composable
-private fun EnteteJour(cf: CouleursFil, jour: LocalDate, surSiteMin: Long, pointer: () -> Unit) {
+private fun EnteteJour(cf: CouleursFil, jour: LocalDate, totalMin: Long, pointer: () -> Unit) {
     // Toucher la date ouvre le choix du chantier pour ce jour, qu'il ait déjà un pointage ou non.
     Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Pointer ce jour", onClick = pointer)
         .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween) {
         Text(fJourListe.format(jour), color = cf.gris, fontSize = 14.sp)
         Row {
-            if (surSiteMin > 0) Text(hmEspace(surSiteMin), color = cf.texte, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, style = tnum)
+            if (totalMin > 0) Text(hmEspace(totalMin), color = cf.texte, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, style = tnum)
             Text("+", Modifier.padding(start = 12.dp), color = Orange, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
         }
     }
@@ -326,14 +338,16 @@ private fun Rien(cf: CouleursFil, pointer: () -> Unit) {
 
 @Composable
 private fun Pointage(cf: CouleursFil, j: Journee, chantier: org.pointage.app.Chantier?, ouvrir: () -> Unit) {
-    val trajets = j.trajetAllerMin + j.trajetRetourMin
-    val pause = if (j.pauseMin > 0) "pause ${duree(j.pauseMin)}" else "sans pause"
     Row(Modifier.padding(start = 16.dp, bottom = 6.dp).height(IntrinsicSize.Min).clickable(onClick = ouvrir)) {
         Box(Modifier.width(3.dp).fillMaxSize().then(if (j.brouillon) Modifier.traitPointille(Orange) else Modifier.background(Orange)))
         Column(Modifier.weight(1f).padding(start = 13.dp, end = 16.dp, top = 8.dp, bottom = 10.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("${heureEspacee(j.depart)} – ${heureEspacee(j.retour)}", color = cf.texte, fontWeight = FontWeight.Bold, style = tnum, maxLines = 1)
-                Text(hmEspace(j.surSiteMin), color = cf.texte, fontWeight = FontWeight.SemiBold, style = tnum, maxLines = 1)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text("${heureEspacee(j.depart)} – ${heureEspacee(j.retour)}", color = cf.texte, fontWeight = FontWeight.Bold, style = tnum, maxLines = 1)
+                    // La pause se déduit des horaires : elle reste à côté d'eux, hors de la somme sur site + trajets.
+                    if (j.pauseMin > 0) Puce(cf, Pictos.pause, "Pause", j.pauseMin)
+                }
+                Text(hmEspace(j.totalMin), color = cf.texte, fontWeight = FontWeight.SemiBold, style = tnum, maxLines = 1)
             }
             if (j.brouillon) Text(
                 buildAnnotatedString {
@@ -346,7 +360,10 @@ private fun Pointage(cf: CouleursFil, j: Journee, chantier: org.pointage.app.Cha
                     if (j.corrige) " · corrigé" else "",
                 color = cf.gris, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            Text("$pause · trajets ${duree(trajets)}", color = cf.gris, fontSize = 13.sp, style = tnum)
+            Row(horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Puce(cf, Pictos.horloge, "Sur site", j.surSiteMin)
+                Puce(cf, Pictos.trajet, "Trajets", j.trajetAllerMin + j.trajetRetourMin)
+            }
         }
     }
 }

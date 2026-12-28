@@ -10,11 +10,13 @@ assert.equal(O.cellule(null), "");
 const j = {
   jour: "2026-12-10", auteur: "k", canal: "c", depart: new Date(2026, 11, 10, 7, 30).getTime(),
   retour: new Date(2026, 11, 10, 16, 45).getTime(), lieu_depart: "atelier", lieu_retour: "domicile",
-  trajet_aller_min: 30, trajet_retour_min: 30, pause_min: 45, sur_site_min: 450, corrige: true, motifs: ["=oubli"],
+  trajet_aller_min: 30, trajet_retour_min: 30, pause_min: 45, total_min: 510, sur_site_min: 450, corrige: true, motifs: ["=oubli"],
 };
 const lignes = O.csv([j], () => "Marc", () => "=Client").trim().split("\r\n");
 assert.equal(lignes.length, 2);
-assert.equal(lignes[1], "2026-12-10;Marc;'=Client;7 h 30;Dépôt;16 h 45;Domicile;30;30;45;450;oui;'=oubli");
+// Colonnes dans l'ordre du calcul : total = retour − départ − pause = sur site + trajets (510 = 450 + 30 + 30).
+assert.equal(lignes[1], "2026-12-10;Marc;'=Client;7 h 30;16 h 45;45;510;450;30;30;Dépôt;Domicile;oui;'=oubli");
+assert.equal(510, 450 + 30 + 30);
 
 // Périodes : semaine du lundi au dimanche, mois découpé en semaines.
 const auj = new Date(2026, 11, 12, 9);

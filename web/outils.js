@@ -53,11 +53,11 @@ export const lieu = (l) => LIEUX[l] || l;
 
 /** Export CSV (séparateur « ; », lu tel quel par un tableur français). */
 export function csv(journees, nom, chantier) {
-  const t = ["Jour", "Membre", "Chantier", "Départ", "Lieu de départ", "Retour", "Lieu de retour",
-    "Trajet aller (min)", "Trajet retour (min)", "Pause (min)", "Sur site (min)", "Corrigé", "Motifs"];
+  const t = ["Jour", "Membre", "Chantier", "Départ", "Retour", "Pause (min)", "Total (min)", "Sur site (min)",
+    "Trajet aller (min)", "Trajet retour (min)", "Lieu de départ", "Lieu de retour", "Corrigé", "Motifs"];
   const lignes = journees.map((j) => [
-    j.jour, nom(j.auteur), chantier(j.canal), heure(j.depart), lieu(j.lieu_depart), heure(j.retour), lieu(j.lieu_retour),
-    j.trajet_aller_min, j.trajet_retour_min, j.pause_min, j.sur_site_min, j.corrige ? "oui" : "non", (j.motifs || []).join(" | "),
+    j.jour, nom(j.auteur), chantier(j.canal), heure(j.depart), heure(j.retour), j.pause_min, j.total_min, j.sur_site_min,
+    j.trajet_aller_min, j.trajet_retour_min, lieu(j.lieu_depart), lieu(j.lieu_retour), j.corrige ? "oui" : "non", (j.motifs || []).join(" | "),
   ]);
   return [t, ...lignes].map((l) => l.map(cellule).join(";")).join("\r\n") + "\r\n";
 }

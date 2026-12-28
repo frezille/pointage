@@ -49,4 +49,4 @@ Une journée sur un chantier, saisie à la main. Le temps sur site se calcule, i
 - `heure` en millisecondes ; `lieu` parmi `atelier` (affiché « Dépôt »), `domicile`, `autre`.
 - Durées entières de 0 à 1440 min ; le retour suit le départ dans les 24 h ; trajets + pause restent sous l'amplitude.
 - Une seule journée non annulée par auteur, jour et chantier : la suivante se fait par `correction`.
-- Sur site = (retour − départ) − trajets − pause. À l'export, un trajet est qualifié par son lieu : domicile (pas du travail effectif), dépôt (travail effectif), autre (à qualifier).
+- Total des heures = (retour − départ) − pause : tous les trajets (dépôt, domicile, autres) y sont compris, seule la pause est déduite (ADR 0021). Sur site = total − trajets. À l'export, un trajet est qualifié par son lieu : domicile (pas du travail effectif), dépôt (travail effectif), autre (à qualifier).
