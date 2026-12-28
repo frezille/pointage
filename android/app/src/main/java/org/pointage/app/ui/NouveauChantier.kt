@@ -73,7 +73,7 @@ fun NouveauChantier(etat: Etat) {
     Scaffold(
         topBar = {
             BarreHaute("Nouveau chantier", if (etat.brouillonARattacher != null) "Puis rattacher le brouillon" else null,
-                { etat.vue = if (etat.brouillonARattacher != null) Vue.Semaine else Vue.Chantiers }, etat, synchro = false)
+                { etat.retour() }, etat, synchro = false)
         },
         containerColor = cf.fond,
         bottomBar = {

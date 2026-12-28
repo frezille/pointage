@@ -213,3 +213,11 @@ fun partager(contexte: Context, fichier: File, type: String) {
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     contexte.startActivity(Intent.createChooser(envoi, "Partager"))
 }
+
+/** Ouvre le fichier directement dans l'appli installée (lecteur PDF, tableur). Faux si aucune ne sait le lire. */
+fun ouvrir(contexte: Context, fichier: File, type: String): Boolean {
+    val uri = FileProvider.getUriForFile(contexte, "${contexte.packageName}.exports", fichier)
+    val vue = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    return try { contexte.startActivity(vue); true } catch (_: android.content.ActivityNotFoundException) { false }
+}

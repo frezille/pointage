@@ -25,6 +25,10 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.input.pointer.pointerInput
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -74,8 +78,14 @@ private fun plage(lundi: LocalDate): String {
 @Composable
 fun Semaine(etat: Etat) {
     val cf = couleursFil()
-    var lundi by rememberSaveable {
-        mutableStateOf(LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).toString())
+    // La semaine regardée et la position de la liste vivent dans Etat : on les retrouve au retour d'un pointage lié.
+    val lundi = etat.lundiSemaine ?: LocalDate.now().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).toString()
+    val defilement = etat.defilementSemaine
+    val portee = rememberCoroutineScope()
+    val aller = { l: LocalDate ->
+        etat.lundiSemaine = l.toString()
+        portee.launch { defilement.scrollToItem(0) }
+        Unit
     }
     // Jour (AAAA-MM-JJ) pour lequel le choix du chantier est ouvert, null si fermé.
     var choix by rememberSaveable { mutableStateOf<String?>(null) }
@@ -101,16 +111,27 @@ fun Semaine(etat: Etat) {
         Box(Modifier.padding(p).fillMaxSize()) {
             Column(Modifier.fillMaxSize()) {
                 Entete(cf, debut, semaine.size, t.surSite, t.trajetAtelier, t.trajetDomicile, t.trajetAutre, t.pause,
-                    { lundi = debut.minusWeeks(1).toString() }, { lundi = debut.plusWeeks(1).toString() })
+                    { aller(debut.minusWeeks(1)) }, { aller(debut.plusWeeks(1)) })
                 if (brouillons.isNotEmpty()) ARattacher(cf, brouillons.size) {
                     val b = brouillons.first()
-                    lundi = LocalDate.parse(b.jour).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).toString()
+                    etat.lundiSemaine = LocalDate.parse(b.jour).with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY)).toString()
                     brouillon = b.hash
                 }
-                LazyColumn(Modifier.weight(1f), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 72.dp)) {
+                // Balayage : doigt vers la droite = semaine précédente, vers la gauche = suivante.
+                // Seul l'axe horizontal est écouté, le défilement vertical de la liste n'est pas gêné.
+                val seuil = with(androidx.compose.ui.platform.LocalDensity.current) { 72.dp.toPx() }
+                LazyColumn(Modifier.weight(1f).pointerInput(debut) {
+                    var cumul = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = { cumul = 0f },
+                        onDragEnd = {
+                            if (cumul > seuil) aller(debut.minusWeeks(1)) else if (cumul < -seuil) aller(debut.plusWeeks(1))
+                        },
+                    ) { _, dx -> cumul += dx }
+                }, state = defilement, contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 72.dp)) {
                     jours.forEach { d ->
                         val js = parJour[d.toString()].orEmpty()
-                        item(key = "j$d") { EnteteJour(cf, d, js.sumOf { it.surSiteMin }) }
+                        item(key = "j$d") { EnteteJour(cf, d, js.sumOf { it.surSiteMin }) { choix = d.toString() } }
                         if (js.isEmpty()) item(key = "r$d") { Rien(cf) { choix = d.toString() } }
                         else js.forEach { j ->
                             item(key = j.hash) {
@@ -282,11 +303,16 @@ private fun Bouton(texte: String, description: String, cf: CouleursFil, action: 
 }
 
 @Composable
-private fun EnteteJour(cf: CouleursFil, jour: LocalDate, surSiteMin: Long) {
-    Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
+private fun EnteteJour(cf: CouleursFil, jour: LocalDate, surSiteMin: Long, pointer: () -> Unit) {
+    // Toucher la date ouvre le choix du chantier pour ce jour, qu'il ait déjà un pointage ou non.
+    Row(Modifier.fillMaxWidth().clickable(onClickLabel = "Pointer ce jour", onClick = pointer)
+        .padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween) {
         Text(fJourListe.format(jour), color = cf.gris, fontSize = 14.sp)
-        if (surSiteMin > 0) Text(hmEspace(surSiteMin), color = cf.texte, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, style = tnum)
+        Row {
+            if (surSiteMin > 0) Text(hmEspace(surSiteMin), color = cf.texte, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, style = tnum)
+            Text("+", Modifier.padding(start = 12.dp), color = Orange, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        }
     }
 }
 
