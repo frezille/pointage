@@ -6,6 +6,7 @@
 - Appli Android, Semaine : toucher la date d'un jour (même avec un pointage) ouvre le choix du chantier pour ce jour ; balayage horizontal de la liste pour changer de semaine ; la semaine regardée et la position de la liste sont gardées quand on ouvre un pointage puis qu'on revient.
 - Appli Android, retour : pile de navigation générale dans `Etat` (`retour()`, `onglet()`, `remplacer()`), le retour revient à l'écran d'où l'on vient (fil ouvert depuis la semaine, saisie, paramètres, nouveau chantier). Les onglets de la barre basse repartent d'une pile vide.
 - Appli Android, export : bouton Ouvrir (ACTION_VIEW sur le fichier via FileProvider) à côté de Partager.
+- CI : l'action gitleaks reçoit le secret `GITLEAKS_LICENSE` (obligatoire pour une organisation).
 - Cœur : `fetch_update` remplacé par `try_update` (déprécié, clippy refuse avec `-D warnings`).
 - Installé et à essayer sur téléphone.
 
