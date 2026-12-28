@@ -377,7 +377,7 @@ impl Journal {
         static DERNIER: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
         let maintenant = now_ms();
         let t = DERNIER
-            .fetch_update(
+            .try_update(
                 std::sync::atomic::Ordering::SeqCst,
                 std::sync::atomic::Ordering::SeqCst,
                 |d| Some(maintenant.max(d + 1)),

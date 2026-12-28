@@ -6,7 +6,8 @@
 - Appli Android, Semaine : toucher la date d'un jour (même avec un pointage) ouvre le choix du chantier pour ce jour ; balayage horizontal de la liste pour changer de semaine ; la semaine regardée et la position de la liste sont gardées quand on ouvre un pointage puis qu'on revient.
 - Appli Android, retour : pile de navigation générale dans `Etat` (`retour()`, `onglet()`, `remplacer()`), le retour revient à l'écran d'où l'on vient (fil ouvert depuis la semaine, saisie, paramètres, nouveau chantier). Les onglets de la barre basse repartent d'une pile vide.
 - Appli Android, export : bouton Ouvrir (ACTION_VIEW sur le fichier via FileProvider) à côté de Partager.
-- Non compilé ni essayé sur téléphone dans cette session.
+- Cœur : `fetch_update` remplacé par `try_update` (déprécié, clippy refuse avec `-D warnings`).
+- Installé et à essayer sur téléphone.
 
 ### Correction du chantier (ADR 0020)
 - Cœur : type `canal.modification` pour corriger le motif (tout membre de terrain) ou le client (responsable) d'un chantier ouvert ; fiche du chantier calculée dans le cœur (`fiches_chantiers`, `clients_connus`), la dernière correction l'emporte. Tests : admission, droits, chantier clôturé, fiche, clients sans doublon.
