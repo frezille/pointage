@@ -22,11 +22,14 @@ Référence des types du journal (format v2). Les règles d'admission font foi d
 | `membre.role` | responsable | `membre` (clé visée), `role` (`technicien` ou `responsable`), `apercu` ; ADR 0007 : cible membre existant (pas le nœud), rôle différent, jamais le dernier responsable |
 | `membre.exclusion` | responsable | `membre` (clé visée), `seq_max` (dernier numéro de sa chaîne connu, -1 au moins), `motif` (facultatif, 200 caractères), `apercu` ; ADR 0013 : cible membre en place, pas l'émetteur, jamais le dernier responsable ; le nœud peut être retiré. Ensuite, rôle effectif `retire` : ni lecture ni écriture, sa chaîne admise jusqu'à `seq_max` seulement |
 | `boite.cle` | responsable | `epoque` (1 à 2^30), `cles` (clé de membre → nouvelle clé de boîte chiffrée pour lui, en hexadécimal), `apercu` ; ADR 0014. Destinataires non vérifiés à l'admission |
-| `canal.creation` | responsable | `client`, `site`, `equipement`, `motif` |
+| `canal.creation` | responsable | `client`, `site`, `equipement`, `motif`, `equipements` (facultatif) ; ADR 0019 : `equipements` = 1 à 10 noms de 80 caractères au plus, sans doublon (casse et accents ignorés) ; `equipement` reste le texte joint par « · » |
+| `canal.modification` | terrain | `canal` (chantier non clôturé), `client` (responsable seulement, 1 à 200 caractères) et/ou `motif` (200 au plus, vide possible), `apercu` ; ADR 0020 : la dernière correction l'emporte |
+| `canal.equipement` | terrain | `canal` (chantier non clôturé), `ajoute` (mêmes règles que `equipements`), `apercu` ; ADR 0019 : ajoute des équipements en cours de chantier, sans retrait |
 | `canal.cloture`, `canal.reouverture` | responsable | `canal` |
 | `pointage` | terrain | `evenement` (7 boutons), `canal`, `lieu` au départ |
 | `oubli` | terrain | `evenement`, `heure_reelle`, `motif`, `canal`, `lieu` |
-| `pointage.journee` | terrain | voir ci-dessous |
+| `pointage.journee` | terrain | voir ci-dessous ; `brouillon` (facultatif) : rattache ce brouillon, une fois (ADR 0018) |
+| `pointage.brouillon` | terrain (le sien) | ADR 0018 : corps d'une journée sans `canal`, `note` facultative ; `remplace` (brouillon d'origine ouvert) pour le modifier, avec `annule: true` pour le supprimer |
 | `message.texte` | terrain | `canal` (chantier non clôturé), `texte` (1 à 2000 caractères), `apercu` |
 | `message.photo` | terrain | `canal` (chantier non clôturé), `fichier` (SHA-256 hex minuscule, 64 car.), `taille` (1 à 5 242 880 octets), `legende` (facultative, 500 car. au plus), `apercu`. Le fichier voyage à part (`PUT /api/fichiers/{hash}`), l'événement ne porte que la référence. |
 | `correction` | terrain (le sien) ou responsable | `ref`, `motif`, puis `heure_reelle` ou `annule` (pointage), `remplace` ou `annule` (journée) |
@@ -46,4 +49,4 @@ Une journée sur un chantier, saisie à la main. Le temps sur site se calcule, i
 - `heure` en millisecondes ; `lieu` parmi `atelier` (affiché « Dépôt »), `domicile`, `autre`.
 - Durées entières de 0 à 1440 min ; le retour suit le départ dans les 24 h ; trajets + pause restent sous l'amplitude.
 - Une seule journée non annulée par auteur, jour et chantier : la suivante se fait par `correction`.
-- Sur site = (retour − départ) − trajets − pause. À l'export, un trajet est qualifié par son lieu : domicile (pas du travail effectif), dépôt (travail effectif), autre (à qualifier).
+- Total des heures = (retour − départ) − pause : tous les trajets (dépôt, domicile, autres) y sont compris, seule la pause est déduite (ADR 0021). Sur site = total − trajets. À l'export, un trajet est qualifié par son lieu : domicile (pas du travail effectif), dépôt (travail effectif), autre (à qualifier).

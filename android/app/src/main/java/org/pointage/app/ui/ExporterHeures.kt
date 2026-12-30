@@ -53,8 +53,9 @@ fun ExporterHeures(etat: Etat, lundi: LocalDate, toutes: List<Journee>, fermer: 
     val js = toutes.filter { periode.contient(it) }.sortedBy { it.depart }
     val prenom = etat.noms[etat.moi].orEmpty()
     val chantiers = etat.chantiers().associate { it.id to it }
+    // Un brouillon (ADR 0018) n'a pas encore de chantier.
     val libelle = { id: String ->
-        chantiers[id]?.let { c -> listOf(c.client, c.detail).filter { it.isNotBlank() }.joinToString(" · ") } ?: "Chantier"
+        if (id.isEmpty()) "À rattacher" else chantiers[id]?.let { c -> listOf(c.client, c.detail).filter { it.isNotBlank() }.joinToString(" · ") } ?: "Chantier"
     }
     ModalBottomSheet(
         onDismissRequest = fermer, containerColor = cf.feuille, scrimColor = cf.voile,
@@ -74,11 +75,21 @@ fun ExporterHeures(etat: Etat, lundi: LocalDate, toutes: List<Journee>, fermer: 
             Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Button(fermer, Modifier.weight(1f).height(44.dp), shape = RoundedCornerShape(22.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = cf.champ, contentColor = cf.texte)) { Text("Fermer", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
-                Button({
+                // Le fichier est établi sur l'appareil, puis ouvert dans l'appli installée ou partagé : toujours un geste.
+                val produire = {
                     val f = fichierExport(contexte, prenom, periode, if (pdf) "pdf" else "csv")
                     if (pdf) pdf(prenom, etat.entreprise.orEmpty(), periode, js, totauxDe(etat, periode), libelle, LocalDate.now(), f)
                     else ecrireCsv(f, csv(js, prenom, libelle))
-                    partager(contexte, f, if (pdf) "application/pdf" else "text/csv")
+                    f to (if (pdf) "application/pdf" else "text/csv")
+                }
+                Button({
+                    val (f, type) = produire()
+                    if (!ouvrir(contexte, f, type)) android.widget.Toast.makeText(contexte, "Aucune appli pour ouvrir ce fichier : utilise Partager.", android.widget.Toast.LENGTH_LONG).show()
+                }, Modifier.weight(1f).height(44.dp), shape = RoundedCornerShape(22.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = cf.champ, contentColor = cf.texte)) { Text("Ouvrir", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+                Button({
+                    val (f, type) = produire()
+                    partager(contexte, f, type)
                 }, Modifier.weight(1f).height(44.dp), shape = RoundedCornerShape(22.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Orange, contentColor = Color.White)) { Text("Partager", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
             }
@@ -87,7 +98,7 @@ fun ExporterHeures(etat: Etat, lundi: LocalDate, toutes: List<Journee>, fermer: 
 }
 
 private fun totauxDe(etat: Etat, p: Periode) =
-    etat.appareil.mesTotaux(p.debut.atStartOfDay(zone).toInstant().toEpochMilli(), p.fin.atStartOfDay(zone).toInstant().toEpochMilli())
+    etat.appareil.mesTotaux(p.debut.toString(), p.fin.toString())
 
 @Composable
 private fun Etiquette(cf: CouleursFil, texte: String) =
@@ -98,8 +109,8 @@ private fun Resume(cf: CouleursFil, js: List<Journee>) {
     val jours = js.map { it.jour }.distinct().size
     Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(cf.fond)
         .padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.Bottom) {
-        Text(hmEspace(js.sumOf { it.surSiteMin }), color = cf.texte, fontSize = 18.sp, fontWeight = FontWeight.Bold, style = tnum)
-        Text("sur site · $jours jour${if (jours > 1) "s" else ""} · ${js.size} pointage${if (js.size > 1) "s" else ""}",
+        Text(hmEspace(js.sumOf { it.totalMin }), color = cf.texte, fontSize = 18.sp, fontWeight = FontWeight.Bold, style = tnum)
+        Text("$jours jour${if (jours > 1) "s" else ""} · ${js.size} pointage${if (js.size > 1) "s" else ""}",
             Modifier.padding(start = 6.dp), color = cf.gris, fontSize = 14.sp, style = tnum)
     }
 }

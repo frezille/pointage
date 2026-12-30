@@ -20,6 +20,8 @@ import uniffi.pointage_ffi.Provenance
 import uniffi.pointage_ffi.Rattachement
 import uniffi.pointage_ffi.Voie
 import uniffi.pointage_ffi.Journee
+import uniffi.pointage_ffi.FicheChantier
+import uniffi.pointage_ffi.SuggestionsEquipements
 
 /** Écran affiché. Pas de bibliothèque de navigation : un état suffit. */
 sealed interface Vue {
@@ -55,6 +57,8 @@ class Etat(app: Application) : AndroidViewModel(app) {
     var entreprise by mutableStateOf(appareil.entreprise())
         private set
     var evenements by mutableStateOf<List<JSONObject>>(emptyList())
+    /** Fiche de chaque chantier (client, motif, équipements), corrections appliquées par le cœur. */
+    var fiches by mutableStateOf<Map<String, FicheChantier>>(emptyMap())
         private set
     /** Hash de mes événements déjà partis (nœud ou boîte). */
     var envoyes by mutableStateOf<Set<String>>(emptySet())
@@ -73,7 +77,37 @@ class Etat(app: Application) : AndroidViewModel(app) {
     var message by mutableStateOf<String?>(null)
     var occupe by mutableStateOf(false)
         private set
-    var vue by mutableStateOf<Vue>(Vue.Chantiers)
+    private var vueCourante by mutableStateOf<Vue>(Vue.Chantiers)
+    /** Écrans visités avant celui-ci : le retour revient où l'on était, quel que soit le chemin. */
+    private val pile = mutableListOf<Vue>()
+
+    /** Écran affiché. Y affecter un autre écran l'empile : le retour y reviendra. */
+    var vue: Vue
+        get() = vueCourante
+        set(v) {
+            if (v == vueCourante) return
+            pile.add(vueCourante)
+            vueCourante = v
+        }
+
+    /** Changement d'onglet (barre basse) : les onglets sont des racines, la pile repart de zéro. */
+    fun onglet(v: Vue) { pile.clear(); vueCourante = v }
+
+    /** Remplace l'écran courant sans l'empiler (ex. après la création d'un chantier). */
+    fun remplacer(v: Vue) { vueCourante = v }
+
+    /** Retour général : l'écran précédent, sinon Chantiers. Faux s'il n'y a plus où revenir (on quitte l'appli). */
+    fun retour(): Boolean {
+        val precedent = pile.removeLastOrNull()
+        if (precedent != null) { vueCourante = precedent; return true }
+        if (vueCourante == Vue.Chantiers) return false
+        vueCourante = Vue.Chantiers
+        return true
+    }
+
+    /** Dernière semaine regardée (lundi, AAAA-MM-JJ) et position de la liste : gardées en quittant l'onglet. */
+    var lundiSemaine by mutableStateOf<String?>(null)
+    val defilementSemaine = androidx.compose.foundation.lazy.LazyListState()
 
     /** Dernier événement vu (hash) par chantier, gardé sur ce téléphone seulement. */
     var vus by mutableStateOf<Map<String, String>>(emptyMap())
@@ -114,6 +148,7 @@ class Etat(app: Application) : AndroidViewModel(app) {
     private fun recharger() {
         val tab = JSONArray(appareil.evenementsJson())
         evenements = (0 until tab.length()).map { tab.getJSONObject(it) }
+        fiches = appareil.fichesChantiers()
         envoyes = appareil.statutsEnvoi().toSet()
         val membres = appareil.membres()
         noms = membres.associate { it.cle to it.nom }
@@ -239,17 +274,62 @@ class Etat(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.IO) { runCatching { synchro() } }
     }
 
-    /** Émet canal.creation puis ouvre le fil du nouveau canal (son identifiant est le hash de l'événement). */
-    fun creerChantier(client: String, equipement: String, motif: String) = lancer {
-        val corps = JSONObject().put("client", client.trim()).put("equipement", equipement.trim()).put("motif", motif.trim())
-        val canal = withContext(Dispatchers.IO) { appareil.emettre("canal.creation", corps.toString()) }
-        withContext(Dispatchers.Main) { vue = Vue.Fil(canal) }
+    /**
+     * Brouillon à rattacher au chantier que l'on crée depuis la feuille Rattacher
+     * (ADR 0018). Remis à null en quittant l'écran Nouveau chantier.
+     */
+    var brouillonARattacher by mutableStateOf<String?>(null)
+
+    /** Rattache un de mes brouillons à un chantier : le cœur publie la journée correspondante. */
+    fun rattacher(brouillon: String, canal: String) = lancer {
+        withContext(Dispatchers.IO) { appareil.rattacherBrouillon(brouillon, canal) }
         withContext(Dispatchers.IO) { runCatching { synchro() } }
     }
 
-    /** Clients déjà connus, d'après les canal.creation, sans doublon. */
-    fun clientsConnus(): List<String> = evenements.filter { it.optString("type") == "canal.creation" }
-        .mapNotNull { it.optJSONObject("corps")?.optString("client")?.takeIf { c -> c.isNotBlank() } }.distinct()
+    /** Supprime un de mes brouillons par un événement qui l'annule (rien ne s'efface). */
+    fun supprimerBrouillon(brouillon: String) = lancer {
+        withContext(Dispatchers.IO) { appareil.supprimerBrouillon(brouillon) }
+        withContext(Dispatchers.IO) { runCatching { synchro() } }
+    }
+
+    /**
+     * Émet canal.creation puis ouvre le fil du nouveau canal (son identifiant est le hash de l'événement).
+     * Venu de la feuille Rattacher, le brouillon en attente y est rattaché aussitôt.
+     */
+    fun creerChantier(client: String, equipements: List<String>, motif: String) {
+        val brouillon = brouillonARattacher
+        creerPuisRattacher(client, equipements, motif, brouillon)
+    }
+
+    private fun creerPuisRattacher(client: String, equipements: List<String>, motif: String, brouillon: String?) = lancer {
+        val canal = withContext(Dispatchers.IO) { appareil.creerChantier(client, equipements, motif) }
+        if (brouillon != null) withContext(Dispatchers.IO) { appareil.rattacherBrouillon(brouillon, canal) }
+        withContext(Dispatchers.Main) { remplacer(Vue.Fil(canal)) }
+        withContext(Dispatchers.IO) { runCatching { synchro() } }
+    }
+
+    /** Clients déjà connus, corrections comprises, sans doublon (cœur). */
+    fun clientsConnus(): List<String> = runCatching { appareil.clientsConnus() }.getOrDefault(emptyList())
+
+    /** Étiquettes après ajout de la saisie : nettoyage et doublons réglés par le cœur. */
+    fun ajouterEtiquette(client: String, liste: List<String>, saisie: String): List<String> =
+        runCatching { appareil.ajouterEtiquette(client, liste, saisie) }.getOrDefault(liste)
+
+    fun suggestionsEquipements(client: String, saisie: String, deja: List<String>): SuggestionsEquipements =
+        runCatching { appareil.suggestionsEquipements(client, saisie, deja) }.getOrDefault(SuggestionsEquipements(emptyList(), null))
+
+    /**
+     * Feuille Infos : publie ce qui change, rien d'autre. Client (responsable) et motif
+     * par canal.modification (ADR 0020), équipements ajoutés par canal.equipement (ADR 0019).
+     */
+    fun enregistrerChantier(canal: String, client: String?, motif: String?, nouveaux: List<String>, ensuite: () -> Unit) = lancer {
+        withContext(Dispatchers.IO) {
+            if (client != null || motif != null) appareil.modifierChantier(canal, client, motif)
+            if (nouveaux.isNotEmpty()) appareil.ajouterEquipements(canal, nouveaux)
+        }
+        withContext(Dispatchers.Main) { ensuite() }
+        withContext(Dispatchers.IO) { runCatching { synchro() } }
+    }
 
     fun cloturer(canal: String, clos: Boolean) =
         emettre(if (clos) "canal.cloture" else "canal.reouverture", JSONObject().put("canal", canal))
@@ -483,8 +563,9 @@ class Etat(app: Application) : AndroidViewModel(app) {
             val ts = e.optLong("ts")
             when (e.optString("type")) {
                 "canal.creation" -> m[e.getString("hash")] = Chantier(
-                    e.getString("hash"), c.optString("client"),
-                    listOf(c.optString("equipement"), c.optString("motif")).filter { it.isNotBlank() }.joinToString(" · "),
+                    e.getString("hash"), fiches[e.getString("hash")]?.client ?: c.optString("client"),
+                    fiches[e.getString("hash")]?.let { f -> listOf(f.equipements.joinToString(", "), f.motif) }.orEmpty()
+                        .filter { it.isNotBlank() }.joinToString(" · "),
                     false, ts,
                 )
                 "canal.cloture" -> m.computeIfPresent(c.optString("canal")) { _, v -> v.copy(clos = true) }

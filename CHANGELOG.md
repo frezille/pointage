@@ -8,6 +8,37 @@
 - Les réglages de synchro (adresses, rangs lus, photos déposées ou expirées) passent des préférences Android à la base de l'appareil ; ils sont repris une fois, automatiquement, à la mise à jour.
 - Messages d'erreur du nœud et de la boîte lisibles partout (champ « erreur » de la réponse).
 
+### Total des heures avec tous les trajets (ADR 0021)
+- Cœur : `Journee::total_min()` = retour − départ − pause, tous trajets compris ; `Totaux.total`. Le « sur site » reste calculé (total − trajets). Tests : somme avec trajets dépôt, domicile et autres, sans pause, brouillons.
+- Appli Android, Semaine : le gros chiffre de l'en-tête, le total de chaque jour et de chaque pointage comptent les trajets. Le détail passe en icônes suivies de la durée (sur site, trajets dépôt, domicile, autres) avec libellé d'accessibilité ; la pause s'affiche à côté des horaires. Totaux de la semaine et de l'export calculés sur le même critère que les lignes (jour de la journée).
+- Exports PDF et CSV : colonnes dans l'ordre du calcul (horaires, pause, total, dont sur site, dont trajets), règle écrite en tête du PDF. Le CSV (appli et console) change d'ordre de colonnes et gagne « Total (min) » : un tableur branché sur l'ancien ordre serait décalé.
+- Titre du PDF corrigé (« PageFeuille d'heures » → « Feuille d'heures »).
+- Console : l'API expose `total_min` ; seul le CSV change, les écrans de la console gardent leurs totaux « sur site » (à traiter avec une maquette).
+
+### Corrections Semaine, retour et export
+- Appli Android, Semaine : toucher la date d'un jour (même avec un pointage) ouvre le choix du chantier pour ce jour ; balayage horizontal de la liste pour changer de semaine ; la semaine regardée et la position de la liste sont gardées quand on ouvre un pointage puis qu'on revient.
+- Appli Android, retour : pile de navigation générale dans `Etat` (`retour()`, `onglet()`, `remplacer()`), le retour revient à l'écran d'où l'on vient (fil ouvert depuis la semaine, saisie, paramètres, nouveau chantier). Les onglets de la barre basse repartent d'une pile vide.
+- Appli Android, export : bouton Ouvrir (ACTION_VIEW sur le fichier via FileProvider) à côté de Partager.
+- CI : l'action gitleaks reçoit le secret `GITLEAKS_LICENSE` (obligatoire pour une organisation).
+- Cœur : `fetch_update` remplacé par `try_update` (déprécié, clippy refuse avec `-D warnings`).
+- Installé et à essayer sur téléphone.
+
+### Correction du chantier (ADR 0020)
+- Cœur : type `canal.modification` pour corriger le motif (tout membre de terrain) ou le client (responsable) d'un chantier ouvert ; fiche du chantier calculée dans le cœur (`fiches_chantiers`, `clients_connus`), la dernière correction l'emporte. Tests : admission, droits, chantier clôturé, fiche, clients sans doublon.
+- Appli Android : la feuille Infos (ⓘ) regroupe client, motif et équipements avec Enregistrer ; Clôturer et Rouvrir passent en bas de cette feuille et quittent la barre du fil. Les corrections s'affichent dans le fil.
+- Console : client, motif et équipements suivent les corrections et les ajouts.
+
+### Équipements en étiquettes (ADR 0019)
+- Cœur : `canal.creation` porte une liste `equipements` (10 au plus), `equipement` garde le texte joint pour les anciennes versions. Nouveau type `canal.equipement` : un technicien ou un responsable ajoute des équipements à un chantier ouvert. Équipements connus d'un client déduits de ses chantiers (casse et accents ignorés), ancien texte compté comme une étiquette sans découpage. Tests : admission, suggestions du seul client, orthographe reprise, anciens chantiers.
+- Appli Android : champ à étiquettes dans Nouveau chantier (Entrée ou virgule, propositions du client, étiquette nouvelle à liseré orange), bouton Infos dans le fil pour voir et ajouter des équipements, ligne « a ajouté l'équipement » dans le fil.
+- Console : affiche la liste des équipements d'un chantier.
+
+### Pointage brouillon (ADR 0018)
+- Cœur : type `pointage.brouillon`, une journée sans chantier, modifiable ou supprimable par son auteur ; rattachée plus tard par une `pointage.journee` qui la cite (`brouillon`), une seule fois. Les brouillons ouverts comptent dans les heures (`brouillon`, `note` dans `Journee`). Tests : admission, modification, rattachement unique, suppression, brouillon d'un autre, calcul des heures.
+- Appli Android : « Sans chantier » en tête du choix Pointer, saisie du brouillon avec note, ligne en pointillé « À rattacher » et bandeau dans Ma semaine, feuille Rattacher / Modifier / Supprimer, « Créer un chantier » puis rattacher (responsable). Export : chantier « À rattacher ».
+- Console : un brouillon s'affiche « À rattacher » dans les heures et l'export CSV, avec sa note.
+- Compatibilité : un nœud ou un téléphone pas encore à jour archive les brouillons sans les compter, sans bloquer la synchro.
+
 ### Boîte à mémoire courte et métriques (ADR 0015)
 - Boîte : les photos expirent après `POINTAGE_BOITE_FICHIERS_JOURS` jours (30 par défaut, 0 = jamais), purge toutes les heures ; une photo purgée répond 410. Les messages et pointages ne sont jamais purgés. Les photos déjà déposées comptent à partir de la mise à jour.
 - Appli : une photo expirée dans la boîte n'y est plus redemandée ; elle reste attendue du nœud. À déployer avec la boîte (l'ancienne appli prend le 410 pour une erreur de synchro).

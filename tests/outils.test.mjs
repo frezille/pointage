@@ -10,11 +10,13 @@ assert.equal(O.cellule(null), "");
 const j = {
   jour: "2026-12-10", auteur: "k", canal: "c", depart: new Date(2026, 11, 10, 7, 30).getTime(),
   retour: new Date(2026, 11, 10, 16, 45).getTime(), lieu_depart: "atelier", lieu_retour: "domicile",
-  trajet_aller_min: 30, trajet_retour_min: 30, pause_min: 45, sur_site_min: 450, corrige: true, motifs: ["=oubli"],
+  trajet_aller_min: 30, trajet_retour_min: 30, pause_min: 45, total_min: 510, sur_site_min: 450, corrige: true, motifs: ["=oubli"],
 };
 const lignes = O.csv([j], () => "Marc", () => "=Client").trim().split("\r\n");
 assert.equal(lignes.length, 2);
-assert.equal(lignes[1], "2026-12-10;Marc;'=Client;7 h 30;Dépôt;16 h 45;Domicile;30;30;45;450;oui;'=oubli");
+// Colonnes dans l'ordre du calcul : total = retour − départ − pause = sur site + trajets (510 = 450 + 30 + 30).
+assert.equal(lignes[1], "2026-12-10;Marc;'=Client;7 h 30;16 h 45;45;510;450;30;30;Dépôt;Domicile;oui;'=oubli");
+assert.equal(510, 450 + 30 + 30);
 
 // Périodes : semaine du lundi au dimanche, mois découpé en semaines.
 const auj = new Date(2026, 11, 12, 9);
@@ -35,6 +37,14 @@ const evs = [
 ];
 const ch = O.chantiers(evs);
 assert.deepEqual(ch.map((c) => [c.id, c.clos, c.detail]), [["a", false, "Pompe"], ["b", false, ""]]);
+// Équipements en liste, ajouts et corrections (ADR 0019, 0020).
+const evs2 = [
+  { type: "canal.creation", hash: "c", ts: 1, corps: { client: "interep", motif: "Dépannage", equipement: "P2 · P3", equipements: ["P2", "P3"] } },
+  { type: "canal.equipement", hash: "d", ts: 2, corps: { canal: "c", ajoute: ["p2", "Armoire"] } },
+  { type: "canal.modification", hash: "e", ts: 3, corps: { canal: "c", client: "Interep" } },
+  { type: "canal.modification", hash: "f", ts: 4, corps: { canal: "c", motif: "Maintenance" } },
+];
+assert.deepEqual(O.chantiers(evs2).map((c) => [c.client, c.detail]), [["Interep", "P2, P3, Armoire · Maintenance"]]);
 // Date lisible d'un pointage dans les aperçus.
 assert.equal(O.jourLisible("2026-12-08"), "mar. 8 déc.");
 assert.equal(O.jourLisible("2026-12-09"), "mer. 9 déc.");

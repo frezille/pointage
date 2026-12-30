@@ -84,7 +84,7 @@ fun Parametres(etat: Etat, retour: Vue) {
         }
     }
     Scaffold(
-        topBar = { BarreHaute("Paramètres", null, { etat.vue = retour }, etat, synchro = false) },
+        topBar = { BarreHaute("Paramètres", null, { etat.retour() }, etat, synchro = false) },
         containerColor = cf.fond,
     ) { p ->
         Column(Modifier.padding(p).imePadding().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
