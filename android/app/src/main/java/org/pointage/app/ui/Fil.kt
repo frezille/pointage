@@ -379,7 +379,7 @@ private fun BullePointage(j: Journee, moi: Boolean, envoye: Boolean, deplie: Boo
     Coque(moi, envoye, bascule, actions) {
         Column {
             LigneHeures("${heureEspacee(j.depart)} – ${heureEspacee(j.retour)}", barre = false)
-            Text("${hmEspace(j.surSiteMin)} sur site" + if (j.corrige) " · corrigé" else "", fontSize = 13.sp, color = gris)
+            Text(hmEspace(j.totalMin) + if (j.corrige) " · corrigé" else "", fontSize = 13.sp, color = gris)
             if (deplie) {
                 Text("Départ ${LIEUX[j.lieuDepart]?.lowercase()}, retour ${LIEUX[j.lieuRetour]?.lowercase()}" +
                     " · trajets ${j.trajetAllerMin} / ${j.trajetRetourMin} min · pause ${j.pauseMin} min",
@@ -427,12 +427,17 @@ private fun ActionsJournee(etat: Etat, j: Journee, chantier: String, fermer: () 
                 Row(Modifier.pleine(), verticalAlignment = Alignment.CenterVertically) {
                     Text("${heureEspacee(j.depart)} – ${heureEspacee(j.retour)}", Modifier.weight(1f), color = cf.texte,
                         fontSize = 20.sp, fontWeight = FontWeight.Bold, style = tnum)
-                    Text("${hmEspace(j.surSiteMin)} sur site", color = cf.texte, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, style = tnum)
+                    Text(hmEspace(j.totalMin), color = cf.texte, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, style = tnum)
                 }
                 Text("Départ ${lieu(j.lieuDepart)} · retour ${lieu(j.lieuRetour)}",
                     Modifier.padding(top = 4.dp), color = cf.gris, fontSize = 13.sp, style = tnum)
                 Text("Pause ${hmCourt(j.pauseMin)} · trajets ${j.trajetAllerMin} / ${j.trajetRetourMin} min",
                     Modifier.padding(top = 4.dp), color = cf.gris, fontSize = 13.sp, style = tnum)
+                // Total = sur site + trajets : la pause est déjà retirée.
+                Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                    Puce(cf, Pictos.horloge, "Sur site", j.surSiteMin)
+                    Puce(cf, Pictos.trajet, "Trajets", j.trajetAllerMin + j.trajetRetourMin)
+                }
             }
             if (!annulation) {
                 Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {

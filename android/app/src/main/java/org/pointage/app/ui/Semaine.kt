@@ -68,7 +68,7 @@ private val Rouge = Color(0xFFC62828)
 
 /** Une icône suivie d'une durée : le détail des heures sans mots. `description` est lue par le lecteur d'écran. */
 @Composable
-private fun Puce(cf: CouleursFil, icone: androidx.compose.ui.graphics.vector.ImageVector, description: String, minutes: Long) {
+fun Puce(cf: CouleursFil, icone: androidx.compose.ui.graphics.vector.ImageVector, description: String, minutes: Long) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
         Icon(icone, null, Modifier.size(16.dp), tint = cf.gris)
         Text(hmEspace(minutes), Modifier.semantics { contentDescription = "$description ${hmEspace(minutes)}" },
@@ -261,7 +261,7 @@ private fun ActionsBrouillon(cf: CouleursFil, b: Journee, fermer: () -> Unit,
 private fun Rattacher(cf: CouleursFil, b: Journee, ouverts: List<org.pointage.app.Chantier>, pris: Set<String>,
                       responsable: Boolean, fermer: () -> Unit, creer: () -> Unit, choisir: (org.pointage.app.Chantier) -> Unit) {
     val d = LocalDate.parse(b.jour)
-    Feuille(cf, "Rattacher le ${fJourLong.format(d)} (${hmEspace(b.surSiteMin)} sur site) à quel chantier ?", fermer) {
+    Feuille(cf, "Rattacher le ${fJourLong.format(d)} (${hmEspace(b.totalMin)}) à quel chantier ?", fermer) {
         ouverts.forEach { c ->
             val deja = c.id in pris
             LigneFeuille(cf, c.client.take(1).uppercase(), c.client,
