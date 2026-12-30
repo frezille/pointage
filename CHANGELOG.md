@@ -9,6 +9,9 @@
 - Titre du PDF corrigé (« PageFeuille d'heures » → « Feuille d'heures »).
 - Console : l'API expose `total_min` ; seul le CSV change, les écrans de la console gardent leurs totaux « sur site » (à traiter avec une maquette).
 
+### Clients, machines et formulaires
+- ADR 0022 (proposé) : vue clients et machines calculée dans le cœur, formulaires décrits en données (un seul modèle fourni, non modifiable).
+
 ### Corrections Semaine, retour et export
 - Appli Android, Semaine : toucher la date d'un jour (même avec un pointage) ouvre le choix du chantier pour ce jour ; balayage horizontal de la liste pour changer de semaine ; la semaine regardée et la position de la liste sont gardées quand on ouvre un pointage puis qu'on revient.
 - Appli Android, retour : pile de navigation générale dans `Etat` (`retour()`, `onglet()`, `remplacer()`), le retour revient à l'écran d'où l'on vient (fil ouvert depuis la semaine, saisie, paramètres, nouveau chantier). Les onglets de la barre basse repartent d'une pile vide.
