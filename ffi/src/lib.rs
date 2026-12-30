@@ -4,6 +4,7 @@
 
 use pointage_core::boite;
 use pointage_core::chantiers;
+use pointage_core::clients;
 use pointage_core::equipements;
 use pointage_core::heures;
 use pointage_core::journal::{self, Journal};
@@ -80,6 +81,33 @@ pub struct FicheChantier {
     pub client: String,
     pub motif: String,
     pub equipements: Vec<String>,
+}
+
+/// Un client et ce qu'on sait de lui (ADR 0022).
+#[derive(uniffi::Record)]
+pub struct ClientResume {
+    pub nom: String,
+    pub machines: u32,
+    pub chantiers: u32,
+    pub derniere_ts: i64,
+}
+
+/// Une machine d'un client (ADR 0022).
+#[derive(uniffi::Record)]
+pub struct MachineResume {
+    pub nom: String,
+    pub interventions: u32,
+    pub derniere_ts: i64,
+}
+
+/// Un chantier vu comme une intervention (ADR 0022).
+#[derive(uniffi::Record)]
+pub struct InterventionResume {
+    pub canal: String,
+    pub motif: String,
+    pub auteur: String,
+    pub ts: i64,
+    pub cloture: bool,
 }
 
 /// Un équipement connu chez un client (ADR 0019).
@@ -453,6 +481,53 @@ impl Appareil {
                 (h, fiche)
             })
             .collect())
+    }
+
+    /// Tous les clients avec leurs machines et chantiers (ADR 0022).
+    pub fn clients(&self) -> R<Vec<ClientResume>> {
+        Ok(clients::clients(&self.j().evenements()?)
+            .into_iter()
+            .map(|c| ClientResume {
+                nom: c.nom,
+                machines: c.machines,
+                chantiers: c.chantiers,
+                derniere_ts: c.derniere_ts,
+            })
+            .collect())
+    }
+
+    /// Machines d'un client, la plus récemment visitée d'abord (ADR 0022).
+    pub fn machines_du_client(&self, client: String) -> R<Vec<MachineResume>> {
+        Ok(
+            clients::machines_du_client(&self.j().evenements()?, &client)
+                .into_iter()
+                .map(|m| MachineResume {
+                    nom: m.nom,
+                    interventions: m.interventions,
+                    derniere_ts: m.derniere_ts,
+                })
+                .collect(),
+        )
+    }
+
+    /// Interventions d'un client, ou d'une de ses machines, récentes d'abord (ADR 0022).
+    pub fn interventions(
+        &self,
+        client: String,
+        machine: Option<String>,
+    ) -> R<Vec<InterventionResume>> {
+        Ok(
+            clients::interventions(&self.j().evenements()?, &client, machine.as_deref())
+                .into_iter()
+                .map(|i| InterventionResume {
+                    canal: i.canal,
+                    motif: i.motif,
+                    auteur: i.auteur,
+                    ts: i.ts,
+                    cloture: i.cloture,
+                })
+                .collect(),
+        )
     }
 
     /// Clients connus, corrections comprises, sans doublon, le plus récent d'abord.

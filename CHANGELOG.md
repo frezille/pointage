@@ -11,6 +11,7 @@
 
 ### Clients, machines et formulaires
 - ADR 0022 (proposé) : vue clients et machines calculée dans le cœur, formulaires décrits en données (un seul modèle fourni, non modifiable).
+- Cœur : vue clients, machines et historique (`core/src/clients.rs`), exposée au pont Kotlin ; écrans à venir.
 
 ### Corrections Semaine, retour et export
 - Appli Android, Semaine : toucher la date d'un jour (même avec un pointage) ouvre le choix du chantier pour ce jour ; balayage horizontal de la liste pour changer de semaine ; la semaine regardée et la position de la liste sont gardées quand on ouvre un pointage puis qu'on revient.

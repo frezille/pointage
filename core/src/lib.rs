@@ -3,6 +3,7 @@
 
 pub mod boite;
 pub mod chantiers;
+pub mod clients;
 pub mod equipements;
 pub mod heures;
 pub mod journal;
