@@ -65,3 +65,7 @@ Après chaque dépôt d'enveloppe réussi, la boîte réveille les téléphones 
 - Scellement : clé de la dernière rotation qui précède l'événement dans le journal de l'appareil (donc `boite.cle` avec la clé d'avant).
 - Trousseau : enveloppe d'époque n dont le clair est `{"trousseau": n-1, "cle": "<hex>"}`, déposée par l'auteur de la rotation (identifiant de dépôt `trousseau-<n>-<hash>`). Qui a la clé courante remonte ainsi les époques.
 - Enveloppe qu'aucune clé connue n'ouvre : gardée dans `illisibles`, rouverte après chaque réception qui a ouvert quelque chose.
+
+## Variante Worker Cloudflare (ADR 0023, prototype)
+
+Même protocole, sous `boite-worker/`. Différences : `GET /boite/{id}/attendre` répond tout de suite ; chaque réponse porte `x-pointage-delai` (secondes avant la prochaine synchro : 30, puis 60, 180 et 900 selon la part du budget quotidien de requêtes consommée) ; au-delà du budget, les lectures donnent 429 et les dépôts passent ; pas de `/boite/vapid` ni d'abonnements (réponse 400) ; pas de métriques Prometheus (`x-pointage-mesure` avec POINTAGE_MESURES=1). Réglages : POINTAGE_BOITE_FICHIERS_JOURS, POINTAGE_BOITE_QUOTA_MO (200 par défaut), POINTAGE_BOITE_MAX (10), POINTAGE_REQUETES_JOUR (5 000) dans `wrangler.toml`.

@@ -9,6 +9,9 @@
 - Titre du PDF corrigé (« PageFeuille d'heures » → « Feuille d'heures »).
 - Console : l'API expose `total_min` ; seul le CSV change, les écrans de la console gardent leurs totaux « sur site » (à traiter avec une maquette).
 
+### Boîte sur Worker Cloudflare, prototype (ADR 0023, proposé)
+- `boite-worker/` : la boîte en Rust (crate `worker` 0.10) sur un Durable Object SQLite par boîte, même protocole que la boîte Docker, sans attente longue : `x-pointage-delai` indique aux téléphones quand revenir, 429 sur les lectures au-delà du budget de requêtes du jour, purge des fichiers par alarme, annuaire des boîtes. Tests : règles en Rust, protocole complet sur workerd en local (`boite-worker/tests/lancer.sh`). Rien de déployé ; l'appli doit encore respecter le délai (docs/backlog/boite-worker-client.md).
+
 ### Corrections Semaine, retour et export
 - Appli Android, Semaine : toucher la date d'un jour (même avec un pointage) ouvre le choix du chantier pour ce jour ; balayage horizontal de la liste pour changer de semaine ; la semaine regardée et la position de la liste sont gardées quand on ouvre un pointage puis qu'on revient.
 - Appli Android, retour : pile de navigation générale dans `Etat` (`retour()`, `onglet()`, `remplacer()`), le retour revient à l'écran d'où l'on vient (fil ouvert depuis la semaine, saisie, paramètres, nouveau chantier). Les onglets de la barre basse repartent d'une pile vide.
