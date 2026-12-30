@@ -129,6 +129,7 @@ fun Parametres(etat: Etat, retour: Vue) {
                 Rangee("Mode", when (etat.notifications) {
                     Arriere.Mode.DIRECT -> "Directes"
                     Arriere.Mode.UNIFIEDPUSH -> "UnifiedPush"
+                    Arriere.Mode.PERIODIQUE -> "Périodiques"
                     else -> "Coupées"
                 })
             }

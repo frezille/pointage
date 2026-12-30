@@ -18,17 +18,27 @@ struct Banc {
     journal: Mutex<Vec<String>>,
     /// Code forcé pour toute réponse (panne, proxy).
     force: Mutex<Option<u16>>,
+    /// Délai que la boîte annonce (ADR 0023), comme une boîte sur Worker : `x-pointage-delai`
+    /// sur chaque réponse. Sans valeur, elle se comporte comme la boîte Docker.
+    delai_boite: Mutex<Option<u32>>,
+    /// Code forcé pour les seules réponses de la boîte (429 d'une boîte au budget épuisé).
+    force_boite: Mutex<Option<u16>>,
 }
 
 fn rep(code: u16, corps: Value) -> Result<Reponse, String> {
     Ok(Reponse {
         code,
         corps: corps.to_string().into_bytes(),
+        entetes: vec![],
     })
 }
 
 fn octets(code: u16, corps: Vec<u8>) -> Result<Reponse, String> {
-    Ok(Reponse { code, corps })
+    Ok(Reponse {
+        code,
+        corps,
+        entetes: vec![],
+    })
 }
 
 impl Banc {
@@ -45,6 +55,8 @@ impl Banc {
             boite: Serveur::ouvrir(&d.join("boite.sqlite")).unwrap(),
             journal: Mutex::new(vec![]),
             force: Mutex::new(None),
+            delai_boite: Mutex::new(None),
+            force_boite: Mutex::new(None),
         }
     }
 
@@ -223,7 +235,16 @@ impl Transport for Banc {
         let (chemin, query) = reste.split_once('?').unwrap_or((reste, ""));
         match base {
             NOEUD => self.noeud(&r, chemin, query),
-            BOITE => self.boite(&r, chemin, query),
+            BOITE => {
+                let mut rep = match *self.force_boite.lock().unwrap() {
+                    Some(c) => rep(c, json!({ "erreur": "trop de requêtes" })),
+                    None => self.boite(&r, chemin, query),
+                }?;
+                if let Some(d) = *self.delai_boite.lock().unwrap() {
+                    rep.entetes.push(("x-pointage-delai".into(), d.to_string()));
+                }
+                Ok(rep)
+            }
             _ => Err("hôte inconnu".into()),
         }
     }
@@ -585,4 +606,69 @@ fn code_d_invitation_lisible() {
         );
     }
     assert_eq!(empreinte_code(" abcd-efgh "), sha256_hex(b"ABCD-EFGH"));
+}
+
+fn boite_seule(banc: &Banc) -> Tel {
+    let alice = Tel::new();
+    alice
+        .j
+        .lock()
+        .unwrap()
+        .creer_entreprise("Mon entreprise", "Alice")
+        .unwrap();
+    alice.regler(reglage::BOITE, BOITE);
+    alice.emettre("canal.creation", json!({ "client": "Client" }));
+    let _ = banc;
+    alice
+}
+
+#[test]
+fn le_delai_conseille_par_la_boite_est_retenu() {
+    let banc = Banc::new();
+    let alice = boite_seule(&banc);
+    // Boîte Docker : pas d'en-tête, donc pas de délai.
+    alice.s(&banc).lancer(&Options::default()).unwrap();
+    assert_eq!(alice.s(&banc).delai_boite().unwrap(), None);
+    // Boîte sur Worker : le délai annoncé est gardé, et suit les changements.
+    *banc.delai_boite.lock().unwrap() = Some(30);
+    alice.s(&banc).lancer(&Options::default()).unwrap();
+    assert_eq!(alice.s(&banc).delai_boite().unwrap(), Some(30));
+    *banc.delai_boite.lock().unwrap() = Some(180);
+    alice.s(&banc).lancer(&Options::default()).unwrap();
+    assert_eq!(alice.s(&banc).delai_boite().unwrap(), Some(180));
+    // L'attente est immédiate côté serveur : elle remonte aussi le délai.
+    *banc.delai_boite.lock().unwrap() = Some(60);
+    assert!(!alice.s(&banc).attendre_boite().unwrap());
+    assert_eq!(alice.s(&banc).delai_boite().unwrap(), Some(60));
+    // Redevenue sans délai (retour à une boîte Docker), le réglage s'efface.
+    *banc.delai_boite.lock().unwrap() = None;
+    alice.s(&banc).lancer(&Options::default()).unwrap();
+    assert_eq!(alice.s(&banc).delai_boite().unwrap(), None);
+}
+
+#[test]
+fn un_429_de_la_boite_donne_un_message_lisible_et_son_delai() {
+    let banc = Banc::new();
+    let alice = boite_seule(&banc);
+    *banc.delai_boite.lock().unwrap() = Some(900);
+    *banc.force_boite.lock().unwrap() = Some(429);
+    let e = alice.s(&banc).lancer(&Options::default()).unwrap_err();
+    assert_eq!(e, "Trop de requêtes");
+    assert_eq!(alice.s(&banc).delai_boite().unwrap(), Some(900));
+    // Le pointage n'est pas perdu : il reste à déposer, et part dès que la boîte répond.
+    assert!(!alice.j.lock().unwrap().a_deposer().unwrap().is_empty());
+    *banc.force_boite.lock().unwrap() = None;
+    alice.s(&banc).lancer(&Options::default()).unwrap();
+    assert!(alice.j.lock().unwrap().a_deposer().unwrap().is_empty());
+}
+
+#[test]
+fn sans_reponse_l_ancien_delai_reste() {
+    let banc = Banc::new();
+    let alice = boite_seule(&banc);
+    *banc.delai_boite.lock().unwrap() = Some(60);
+    alice.s(&banc).lancer(&Options::default()).unwrap();
+    *banc.force.lock().unwrap() = Some(0);
+    assert!(alice.s(&banc).lancer(&Options::default()).is_err());
+    assert_eq!(alice.s(&banc).delai_boite().unwrap(), Some(60));
 }

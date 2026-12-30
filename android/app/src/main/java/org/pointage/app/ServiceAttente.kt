@@ -23,16 +23,21 @@ import kotlinx.coroutines.launch
 
 /** Choix du mode de notification en arrière-plan. */
 object Arriere {
-    enum class Mode { COUPE, DIRECT, UNIFIEDPUSH }
+    /** PERIODIQUE : boîte à délai (ADR 0023), ni attente longue ni réveil, seulement la synchro de fond. */
+    enum class Mode { COUPE, DIRECT, UNIFIEDPUSH, PERIODIQUE }
 
     private fun prefs(c: Context) = c.getSharedPreferences("pointage", Context.MODE_PRIVATE)
 
     /** Coupé sans boîte ou si l'interrupteur est éteint ; UnifiedPush si un distributeur est déjà là ; sinon direct. */
     fun mode(c: Context): Mode = when {
         !prefs(c).getBoolean("arriere_plan", true) || ouvrirAppareil(c).boite() == null -> Mode.COUPE
+        delaiBoite(c) != null -> Mode.PERIODIQUE
         Reveil.distributeurPresent(c) -> Mode.UNIFIEDPUSH
         else -> Mode.DIRECT
     }
+
+    /** Délai (s) que la boîte demande entre deux synchros, `null` si elle garde l'attente longue. */
+    fun delaiBoite(c: Context): UInt? = runCatching { ouvrirAppareil(c).delaiBoite() }.getOrNull()
 
     /** Applique le mode : lance ou arrête le service, enregistre UnifiedPush au besoin. */
     fun appliquer(c: Context): Mode {
@@ -90,7 +95,9 @@ class ServiceAttente : Service() {
                 if (appareil.boite() == null || appareil.idBoite() == null) break
                 if (appareil.attendreBoite()) synchroniserEtNotifier(applicationContext)
                 pause = 5_000L
-                delay(1_000) // jamais de boucle serrée, même si le serveur répond sans attendre
+                // Jamais de boucle serrée, même si le serveur répond sans attendre ; une boîte
+                // à délai dit elle-même quand revenir.
+                delay(maxOf(1_000L, (appareil.delaiBoite()?.toLong() ?: 0L) * 1_000L))
             } catch (e: Exception) {
                 delay(pause)
                 pause = minOf(pause * 2, 300_000L)

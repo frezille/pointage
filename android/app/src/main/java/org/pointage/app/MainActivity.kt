@@ -58,7 +58,8 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 while (true) {
                     etat.synchroDiscrete()
-                    delay(if (etat.vue is Vue.Fil) 10_000L else 30_000L)
+                    // Une boîte à délai (ADR 0023) peut demander plus d'attente qu'ici.
+                    delay(maxOf(if (etat.vue is Vue.Fil) 10_000L else 30_000L, etat.delaiBoiteMs()))
                 }
             }
         }
