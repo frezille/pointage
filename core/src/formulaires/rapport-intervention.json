@@ -5,6 +5,8 @@
   "champs": [
     {"id": "type", "libelle": "Type", "type": "choix", "obligatoire": true,
      "options": ["Préventif", "Dépannage", "Modification"]},
+    {"id": "marque", "libelle": "Marque / modèle", "type": "texte"},
+    {"id": "numero_serie", "libelle": "N° de série", "type": "texte"},
     {"id": "compteur", "libelle": "Compteur (h)", "type": "nombre"},
     {"id": "controles", "libelle": "Contrôles", "type": "cases",
      "options": ["Consignation faite", "Fuites vérifiées", "Niveaux complétés", "Zone rangée et nettoyée"]},

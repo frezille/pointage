@@ -58,7 +58,13 @@ fun FormulaireEcran(etat: Etat, canal: String) {
         Column(Modifier.padding(p).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
             if (modele == null) Text("Aucun formulaire disponible.")
             if (machines.isNotEmpty()) Section("Machine") {
-                Choix(machines, machine["m"]) { machine["m"] = it }
+                Choix(machines, machine["m"]) { nom ->
+                    machine["m"] = nom
+                    // Marque et n° de série se préremplissent d'après les rapports précédents de cette machine.
+                    val f = etat.ficheMachine(etat.fiches[canal]?.client ?: chantier?.client.orEmpty(), nom)
+                    if (saisies["marque"].isNullOrBlank() && f.marque.isNotBlank()) saisies["marque"] = f.marque
+                    if (saisies["numero_serie"].isNullOrBlank() && f.numeroSerie.isNotBlank()) saisies["numero_serie"] = f.numeroSerie
+                }
             }
             for (c in liste) {
                 val id = c.optString("id")

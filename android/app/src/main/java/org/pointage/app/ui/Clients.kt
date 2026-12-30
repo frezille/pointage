@@ -92,14 +92,35 @@ fun ClientPage(etat: Etat, client: String) {
 fun MachinePage(etat: Etat, client: String, machine: String) {
     val cf = couleursFil()
     val liste = remember(client, machine, etat.vue) { etat.interventions(client, machine) }
+    val fiche = remember(client, machine, etat.vue) { etat.ficheMachine(client, machine) }
     Scaffold(
         topBar = { BarreHaute(machine, nomClient(client), { etat.retour() }, etat) },
         bottomBar = { BarreBasse(etat) },
         containerColor = cf.fond,
     ) { p ->
         LazyColumn(Modifier.padding(p)) {
+            item { FicheMachineCarte(fiche) }
             item { Titre("Historique") }
             items(liste, key = { it.canal }) { i -> LigneIntervention(etat, i) }
+        }
+    }
+}
+
+/** Dernières valeurs connues, tirées des rapports d'intervention ; rien à saisir ici. */
+@Composable
+private fun FicheMachineCarte(f: uniffi.pointage_ffi.FicheMachine) {
+    val cf = couleursFil()
+    val lignes = listOfNotNull(
+        f.marque.takeIf { it.isNotBlank() }?.let { "Marque / modèle" to it },
+        f.numeroSerie.takeIf { it.isNotBlank() }?.let { "N° de série" to it },
+        f.compteur?.let { "Compteur (dernier relevé)" to "${valeurTexte(it)} h · ${jourCourt(f.ts)}" },
+    )
+    Column(Modifier.padding(16.dp, 10.dp).fillMaxWidth().background(cf.champ, androidx.compose.foundation.shape.RoundedCornerShape(14.dp)).padding(14.dp)) {
+        Text("Fiche machine", color = cf.texte, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+        if (lignes.isEmpty()) Text("Marque, n° de série et compteur viennent des rapports d'intervention.", color = cf.gris, fontSize = 14.sp)
+        for ((k, v) in lignes) Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(k, color = cf.gris, fontSize = 14.sp)
+            Text(v, color = cf.texte, fontSize = 14.sp)
         }
     }
 }

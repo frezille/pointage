@@ -20,6 +20,7 @@ import uniffi.pointage_ffi.Envoi
 import uniffi.pointage_ffi.Journee
 import uniffi.pointage_ffi.ClientResume
 import uniffi.pointage_ffi.FicheChantier
+import uniffi.pointage_ffi.FicheMachine
 import uniffi.pointage_ffi.InterventionResume
 import uniffi.pointage_ffi.MachineResume
 import uniffi.pointage_ffi.SuggestionsEquipements
@@ -371,6 +372,10 @@ class Etat(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.Main) { ensuite() }
         withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
     }
+
+    /** Marque, n° de série et compteur connus d'une machine, d'après ses rapports (ADR 0022). */
+    fun ficheMachine(client: String, machine: String): FicheMachine =
+        runCatching { appareil.ficheMachine(client, machine) }.getOrDefault(FicheMachine("", "", null, 0L))
 
     /** Vue clients, machines et historique, calculée par le cœur (ADR 0022). */
     fun clients(): List<ClientResume> = runCatching { appareil.clients() }.getOrDefault(emptyList())

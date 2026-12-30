@@ -93,6 +93,15 @@ pub struct ClientResume {
     pub derniere_ts: i64,
 }
 
+/// Dernières valeurs connues d'une machine d'après ses rapports (ADR 0022).
+#[derive(uniffi::Record)]
+pub struct FicheMachine {
+    pub marque: String,
+    pub numero_serie: String,
+    pub compteur: Option<f64>,
+    pub ts: i64,
+}
+
 /// Une machine d'un client (ADR 0022).
 #[derive(uniffi::Record)]
 pub struct MachineResume {
@@ -538,6 +547,17 @@ impl Appareil {
                 })
                 .collect(),
         )
+    }
+
+    /// Marque, n° de série et compteur connus d'une machine (ADR 0022).
+    pub fn fiche_machine(&self, client: String, machine: String) -> R<FicheMachine> {
+        let f = clients::fiche_machine(&self.j().evenements()?, &client, &machine);
+        Ok(FicheMachine {
+            marque: f.marque,
+            numero_serie: f.numero_serie,
+            compteur: f.compteur,
+            ts: f.ts,
+        })
     }
 
     /// Interventions d'un client, ou d'une de ses machines, récentes d'abord (ADR 0022).

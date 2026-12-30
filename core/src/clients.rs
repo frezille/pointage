@@ -40,6 +40,56 @@ pub struct Intervention {
     pub cloture: bool,
 }
 
+/// Ce qu'on sait d'une machine d'après ses rapports d'intervention : la dernière
+/// valeur connue de chaque champ (ADR 0022). Rien n'est saisi à part : marque et
+/// n° de série se préremplissent d'un rapport à l'autre.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct FicheMachine {
+    pub marque: String,
+    pub numero_serie: String,
+    pub compteur: Option<f64>,
+    /// Heure (ms) du dernier rapport qui porte une de ces valeurs (0 : aucun).
+    pub ts: i64,
+}
+
+/// Fiche d'une machine d'un client : les rapports (`formulaire.reponse`) qui la
+/// nomment, dans l'ordre du journal, le dernier mot à chaque champ.
+pub fn fiche_machine(evs: &[Value], client: &str, machine: &str) -> FicheMachine {
+    let kc = cle(client);
+    let km = cle(machine);
+    let client_de: HashMap<String, String> = chantiers_du_journal(evs)
+        .into_iter()
+        .map(|c| (c.canal, cle(&c.fiche.client)))
+        .collect();
+    let mut f = FicheMachine::default();
+    for e in evs.iter().filter(|e| e["type"] == "formulaire.reponse") {
+        let c = &e["corps"];
+        let canal = c["canal"].as_str().unwrap_or("");
+        if client_de.get(canal) != Some(&kc) || cle(c["machine"].as_str().unwrap_or("")) != km {
+            continue;
+        }
+        let v = &c["valeurs"];
+        let mut trouve = false;
+        for (id, cible) in [
+            ("marque", &mut f.marque),
+            ("numero_serie", &mut f.numero_serie),
+        ] {
+            if let Some(t) = v[id].as_str().map(str::trim).filter(|t| !t.is_empty()) {
+                *cible = t.to_string();
+                trouve = true;
+            }
+        }
+        if let Some(n) = v["compteur"].as_f64() {
+            f.compteur = Some(n);
+            trouve = true;
+        }
+        if trouve {
+            f.ts = e["ts"].as_i64().unwrap_or(0);
+        }
+    }
+    f
+}
+
 struct Chantier {
     canal: String,
     fiche: chantiers::Fiche,
@@ -246,6 +296,42 @@ mod tests {
         assert_eq!(
             interventions(&j, "Brasserie du Port", Some("Presse P3")).len(),
             3
+        );
+    }
+
+    #[test]
+    fn fiche_machine_derniere_valeur_connue_chez_le_bon_client() {
+        let rep = |ts: i64, canal: &str, machine: &str, valeurs: Value| {
+            json!({"type":"formulaire.reponse","hash":format!("r{ts}"),"ts":ts,
+                "corps":{"canal":canal,"modele":"rapport-intervention","version":1,"machine":machine,"valeurs":valeurs}})
+        };
+        let mut j = journal();
+        j.push(rep(
+            500,
+            "c1",
+            "Presse P3",
+            json!({"marque":"Schuler","numero_serie":"A1","compteur":4800.0}),
+        ));
+        j.push(rep(
+            600,
+            "c2",
+            "presse p3",
+            json!({"compteur":4820.0,"numero_serie":" "}),
+        ));
+        j.push(rep(
+            700,
+            "c3",
+            "Presse P3",
+            json!({"marque":"Autre client"}),
+        ));
+        let f = fiche_machine(&j, "Brasserie du Port", "Presse P3");
+        assert_eq!(
+            (f.marque.as_str(), f.numero_serie.as_str(), f.compteur, f.ts),
+            ("Schuler", "A1", Some(4820.0), 600)
+        );
+        assert_eq!(
+            fiche_machine(&j, "Brasserie du Port", "Compresseur C1"),
+            FicheMachine::default()
         );
     }
 

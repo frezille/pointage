@@ -35,4 +35,5 @@ Le fil d'un chantier sert de fiche d'intervention, mais le suivi d'une machine e
 - Le modèle fourni est en version 1 sans les champs `photos` et `signature` : les fichiers d'un formulaire ne circulent pas encore (les fichiers réclamés, ADR 0011, ne connaissent que `message.photo`). Ils arriveront avec la version 2 du modèle, ce qui montre le versionnement du point 3. Les types `photos` et `signature` restent réservés.
 - La machine d'une réponse est choisie par l'appli parmi les équipements du chantier ; le cœur contrôle seulement sa longueur, pas son appartenance au chantier.
 - Une réponse n'est pas encore corrigeable : la correction d'un formulaire reste à définir (`correction` ne vise aujourd'hui que des pointages).
-- Le PDF d'intervention et la fiche machine (compteur, marque, n° de série) restent à décider.
+- Marque, n° de série et compteur sont des champs du rapport d'intervention (choix de l'utilisateur, 2026-12-30), pas une fiche à part. La fiche machine de l'appli les affiche d'après le dernier rapport qui les porte (`clients::fiche_machine`, convention d'ids `marque`, `numero_serie`, `compteur`), et le formulaire préremplit marque et n° de série d'après les rapports précédents de la machine. Rien d'autre à saisir.
+- Le PDF d'intervention reste à décider.
