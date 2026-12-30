@@ -2,6 +2,13 @@
 
 ## Non publié
 
+### Total des heures avec tous les trajets (ADR 0021)
+- Cœur : `Journee::total_min()` = retour − départ − pause, tous trajets compris ; `Totaux.total`. Le « sur site » reste calculé (total − trajets). Tests : somme avec trajets dépôt, domicile et autres, sans pause, brouillons.
+- Appli Android, Semaine : le gros chiffre de l'en-tête, le total de chaque jour et de chaque pointage comptent les trajets. Le détail passe en icônes suivies de la durée (sur site, trajets dépôt, domicile, autres) avec libellé d'accessibilité ; la pause s'affiche à côté des horaires. Totaux de la semaine et de l'export calculés sur le même critère que les lignes (jour de la journée).
+- Exports PDF et CSV : colonnes dans l'ordre du calcul (horaires, pause, total, dont sur site, dont trajets), règle écrite en tête du PDF. Le CSV (appli et console) change d'ordre de colonnes et gagne « Total (min) » : un tableur branché sur l'ancien ordre serait décalé.
+- Titre du PDF corrigé (« PageFeuille d'heures » → « Feuille d'heures »).
+- Console : l'API expose `total_min` ; seul le CSV change, les écrans de la console gardent leurs totaux « sur site » (à traiter avec une maquette).
+
 ### Corrections Semaine, retour et export
 - Appli Android, Semaine : toucher la date d'un jour (même avec un pointage) ouvre le choix du chantier pour ce jour ; balayage horizontal de la liste pour changer de semaine ; la semaine regardée et la position de la liste sont gardées quand on ouvre un pointage puis qu'on revient.
 - Appli Android, retour : pile de navigation générale dans `Etat` (`retour()`, `onglet()`, `remplacer()`), le retour revient à l'écran d'où l'on vient (fil ouvert depuis la semaine, saisie, paramètres, nouveau chantier). Les onglets de la barre basse repartent d'une pile vide.

@@ -68,7 +68,14 @@ impl Journee {
         c
     }
 
-    /// Temps sur site : jamais saisi, toujours calculé.
+    /// Total des heures : retour − départ − pause. Tous les trajets (dépôt,
+    /// domicile, autres) y sont compris ; seule la pause est déduite. Jamais
+    /// saisi, toujours calculé : total = sur site + trajets.
+    pub fn total_min(&self) -> i64 {
+        self.amplitude_min() - self.pause_min
+    }
+
+    /// Temps sur site : jamais saisi, toujours calculé. Les trajets en sont déduits.
     pub fn sur_site_min(&self) -> i64 {
         self.amplitude_min() - self.trajet_aller_min - self.trajet_retour_min - self.pause_min
     }
@@ -162,6 +169,8 @@ fn fermer(liste: &mut [(Journee, bool)], brouillon: &str) {
 /// travail effectif, L3121-4), atelier (travail effectif), autre (à qualifier).
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Totaux {
+    /// Total des heures, trajets compris, pauses déduites (`total_min`).
+    pub total: i64,
     pub sur_site: i64,
     pub pause: i64,
     pub trajet_atelier: i64,
@@ -172,6 +181,7 @@ pub struct Totaux {
 pub fn totaux<'a>(journees: impl IntoIterator<Item = &'a Journee>) -> Totaux {
     let mut t = Totaux::default();
     for j in journees {
+        t.total += j.total_min();
         t.sur_site += j.sur_site_min();
         t.pause += j.pause_min;
         for (lieu, min) in [
@@ -228,11 +238,15 @@ mod tests {
         assert_eq!(journees_effectives(&evs, None).len(), 3);
         assert_eq!(js.len(), 2, "annulée et autre auteur retirées");
         assert_eq!(js[0].sur_site_min(), 445);
+        // Total = sur site + trajets (45 + 50), la pause déjà retirée.
+        assert_eq!(js[0].total_min(), 445 + 95);
+        assert_eq!(js[0].total_min(), js[0].amplitude_min() - js[0].pause_min);
         assert!(js[1].corrige && js[1].trajet_retour_min == 40 && js[1].motifs == ["trajet"]);
         let t = totaux(&js);
         assert_eq!(
             t,
             Totaux {
+                total: 540 + 540,
                 sur_site: 445 + 445,
                 pause: 90,
                 trajet_atelier: 95,
@@ -240,6 +254,28 @@ mod tests {
                 trajet_autre: 0
             }
         );
+    }
+
+    #[test]
+    fn total_sans_pause_et_trajets_autres() {
+        let m = 60_000;
+        let evs = vec![journee(
+            "j1",
+            "2026-12-10",
+            T0,
+            T0 + 480 * m,
+            20,
+            35,
+            0,
+            "autre",
+        )];
+        let js = journees_effectives(&evs, Some("Q"));
+        let t = totaux(&js);
+        assert_eq!(
+            (t.total, t.sur_site, t.pause, t.trajet_autre),
+            (480, 425, 0, 55)
+        );
+        assert_eq!(t.total, t.sur_site + t.trajet_autre);
     }
 
     #[test]
@@ -301,6 +337,13 @@ mod tests {
         let j3 = js.iter().find(|j| !j.brouillon).unwrap();
         assert_eq!((j3.hash.as_str(), j3.canal.as_str()), ("j3", "A"));
         assert_eq!(totaux(&js).sur_site, 2 * 510 - 60 - 60 - 30 - 45);
+        // Brouillons compris : total = amplitude − pauses = sur site + trajets.
+        let t = totaux(&js);
+        assert_eq!(t.total, 2 * 510 - 30 - 45);
+        assert_eq!(
+            t.total,
+            t.sur_site + t.trajet_atelier + t.trajet_domicile + t.trajet_autre
+        );
         let c = b1.corps_rattachement("A");
         assert_eq!(
             (c["brouillon"].as_str(), c["canal"].as_str()),

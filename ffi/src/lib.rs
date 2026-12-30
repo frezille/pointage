@@ -112,6 +112,8 @@ pub struct Journee {
     pub trajet_retour_min: i64,
     pub pause_min: i64,
     pub amplitude_min: i64,
+    /// Retour − départ − pause : tous trajets compris.
+    pub total_min: i64,
     pub sur_site_min: i64,
     pub corrige: bool,
     pub motifs: Vec<String>,
@@ -122,6 +124,8 @@ pub struct Journee {
 
 #[derive(uniffi::Record)]
 pub struct Totaux {
+    /// Total des heures, trajets compris, pauses déduites.
+    pub total: i64,
     pub sur_site: i64,
     pub pause: i64,
     pub trajet_atelier: i64,
@@ -133,6 +137,7 @@ impl From<heures::Journee> for Journee {
     fn from(j: heures::Journee) -> Self {
         Self {
             amplitude_min: j.amplitude_min(),
+            total_min: j.total_min(),
             sur_site_min: j.sur_site_min(),
             hash: j.hash,
             auteur: j.auteur,
@@ -519,12 +524,17 @@ impl Appareil {
         Ok(self.j().emettre("canal.equipement", corps)?)
     }
 
-    /// Totaux des journées de cet appareil dont le départ tombe dans [debut, fin[.
-    pub fn mes_totaux(&self, debut: i64, fin: i64) -> R<Totaux> {
+    /// Totaux des journées de cet appareil dont le jour (AAAA-MM-JJ) tombe dans
+    /// [du, au[ : le même critère que les lignes affichées et exportées.
+    pub fn mes_totaux(&self, du: String, au: String) -> R<Totaux> {
         let moi = self.cle_publique();
         let js = self.journees_de(Some(&moi))?;
-        let t = heures::totaux(js.iter().filter(|j| j.depart >= debut && j.depart < fin));
+        let t = heures::totaux(
+            js.iter()
+                .filter(|j| j.jour.as_str() >= du.as_str() && j.jour.as_str() < au.as_str()),
+        );
         Ok(Totaux {
+            total: t.total,
             sur_site: t.sur_site,
             pause: t.pause,
             trajet_atelier: t.trajet_atelier,

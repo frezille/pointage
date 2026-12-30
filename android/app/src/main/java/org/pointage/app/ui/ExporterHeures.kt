@@ -98,7 +98,7 @@ fun ExporterHeures(etat: Etat, lundi: LocalDate, toutes: List<Journee>, fermer: 
 }
 
 private fun totauxDe(etat: Etat, p: Periode) =
-    etat.appareil.mesTotaux(p.debut.atStartOfDay(zone).toInstant().toEpochMilli(), p.fin.atStartOfDay(zone).toInstant().toEpochMilli())
+    etat.appareil.mesTotaux(p.debut.toString(), p.fin.toString())
 
 @Composable
 private fun Etiquette(cf: CouleursFil, texte: String) =
@@ -109,8 +109,8 @@ private fun Resume(cf: CouleursFil, js: List<Journee>) {
     val jours = js.map { it.jour }.distinct().size
     Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(cf.fond)
         .padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.Bottom) {
-        Text(hmEspace(js.sumOf { it.surSiteMin }), color = cf.texte, fontSize = 18.sp, fontWeight = FontWeight.Bold, style = tnum)
-        Text("sur site · $jours jour${if (jours > 1) "s" else ""} · ${js.size} pointage${if (js.size > 1) "s" else ""}",
+        Text(hmEspace(js.sumOf { it.totalMin }), color = cf.texte, fontSize = 18.sp, fontWeight = FontWeight.Bold, style = tnum)
+        Text("$jours jour${if (jours > 1) "s" else ""} · ${js.size} pointage${if (js.size > 1) "s" else ""}",
             Modifier.padding(start = 6.dp), color = cf.gris, fontSize = 14.sp, style = tnum)
     }
 }

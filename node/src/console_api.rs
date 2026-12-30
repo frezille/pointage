@@ -267,7 +267,7 @@ async fn donnees(State(e): State<Etat>, h: HeaderMap) -> Result<Json<Value>, Err
                 "trajet_aller_min": x.trajet_aller_min, "trajet_retour_min": x.trajet_retour_min,
                 "pause_min": x.pause_min, "corrige": x.corrige, "motifs": x.motifs,
                 "brouillon": x.brouillon, "note": x.note,
-                "amplitude_min": x.amplitude_min(), "sur_site_min": x.sur_site_min(),
+                "amplitude_min": x.amplitude_min(), "total_min": x.total_min(), "sur_site_min": x.sur_site_min(),
             })
         })
         .collect();
