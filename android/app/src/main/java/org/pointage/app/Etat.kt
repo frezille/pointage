@@ -43,6 +43,9 @@ class Etat(app: Application) : AndroidViewModel(app) {
     val appareil: Appareil = ouvrirAppareil(app)
     private val prefs = app.getSharedPreferences("pointage", Context.MODE_PRIVATE)
 
+    /** La boîte annonce-t-elle un délai de synchro (ADR 0023) ? `null` tant qu'on ne l'a pas lu. */
+    private var boiteADelai: Boolean? = null
+
     /** Fil ouvert à l'écran : la synchro y charge messages et photos même s'il est clôturé. */
     @Volatile private var canalAffiche: String? = null
 
@@ -198,7 +201,16 @@ class Etat(app: Application) : AndroidViewModel(app) {
             if (withContext(Dispatchers.IO) { synchro(discrete = true) }) recharger()
         } catch (_: Exception) {
         }
+        // La boîte vient peut-être d'annoncer (ou de cesser d'annoncer) un délai : le mode de fond en dépend.
+        val adelai = withContext(Dispatchers.IO) { appareil.delaiBoite() != null }
+        if (boite != null && adelai != boiteADelai) {
+            boiteADelai = adelai
+            notifications = Arriere.appliquer(getApplication())
+        }
     }
+
+    /** Délai (ms) que la boîte demande entre deux synchros, 0 si elle n'en demande pas. */
+    fun delaiBoiteMs(): Long = (appareil.delaiBoite()?.toLong() ?: 0L) * 1_000L
 
     /** Mode autonome : l'entreprise naît sur cet appareil, sans nœud. */
     fun creer(entreprise: String, prenom: String) = lancer {

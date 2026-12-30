@@ -23,6 +23,8 @@ pub struct Requete {
 pub struct Reponse {
     pub code: u16,
     pub corps: Vec<u8>,
+    /// En-têtes de la réponse, tels que le système les rend (la casse des noms est sans effet).
+    pub entetes: HashMap<String, String>,
 }
 
 /// Implémenté par chaque système (HttpURLConnection, URLSession). Une erreur, c'est
@@ -50,6 +52,11 @@ impl synchro::Transport for Pont<'_> {
         Ok(synchro::Reponse {
             code: rep.code,
             corps: rep.corps,
+            entetes: rep
+                .entetes
+                .into_iter()
+                .map(|(k, v)| (k.to_ascii_lowercase(), v))
+                .collect(),
         })
     }
 }
@@ -212,7 +219,14 @@ impl Appareil {
             .reglage_nombre(synchro::reglage::DERNIERE_SYNCHRO)?)
     }
 
-    /// Attente longue sur la boîte (jusqu'à 50 s) : vrai s'il y a du nouveau.
+    /// Délai (s) que la boîte demande avant la prochaine synchro (ADR 0023), `None` pour une
+    /// boîte qui garde l'attente longue : le téléphone n'a alors rien à espacer.
+    pub fn delai_boite(&self) -> R<Option<u32>> {
+        self.reseau(|s| s.delai_boite())
+    }
+
+    /// Attente longue sur la boîte (jusqu'à 50 s) : vrai s'il y a du nouveau. Sur une boîte
+    /// à délai, la réponse est immédiate : l'appelant attend `delai_boite` avant de revenir.
     pub fn attendre_boite(&self) -> R<bool> {
         self.reseau(|s| s.attendre_boite())
     }

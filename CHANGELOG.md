@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### Appli : délai de synchro demandé par la boîte (ADR 0023, proposé)
+- Cœur : les réponses de la boîte portent leurs en-têtes (`Reponse.entetes`) ; `x-pointage-delai` (secondes) est retenu dans les réglages (`delai_boite`, effacé si la boîte n'en envoie plus, gardé si elle ne répond pas) et lu par `Appareil.delai_boite()`. Un 429 garde aussi son délai ; les pointages restent à déposer. Boîte Docker : aucun changement.
+- Android : le transport rend les en-têtes ; la synchro de premier plan attend au moins le délai demandé ; avec une boîte à délai, le mode est « Périodiques » (pas de service à l'écoute, pas d'UnifiedPush), la synchro WorkManager de 15 min reste le filet. NON VÉRIFIÉ sur téléphone ; compile (Kotlin) dans le conteneur.
 ### Synchro dans le cœur Rust (ADR 0017)
 - Règle d'architecture : l'affichage est natif de chaque système, tout le reste passe dans le cœur Rust, pour préparer une appli iOS sans réécrire la logique.
 - La synchro (nœud, boîte, photos, maillons), l'adhésion par lien, la console du nœud, le rattachement par QR et la lecture des liens et des QR quittent le Kotlin pour `pointage-core` (modules `synchro` et `liens`). Android ne fournit plus que le transport HTTP (`TransportAndroid`), les tâches de fond et l'affichage.

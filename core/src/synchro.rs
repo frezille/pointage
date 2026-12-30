@@ -17,6 +17,10 @@ use std::sync::{Mutex, MutexGuard};
 
 /// Délai de lecture d'une réponse ordinaire.
 pub const DELAI_MS: u32 = 60_000;
+/// En-tête par lequel une boîte sur Worker (ADR 0023) dit combien de secondes attendre avant la
+/// prochaine synchro. La boîte Docker ne l'envoie pas : elle garde l'attente longue.
+const ENTETE_DELAI: &str = "x-pointage-delai";
+
 /// Attente longue de la boîte : elle répond au plus tard après 50 s.
 pub const DELAI_ATTENTE_MS: u32 = 70_000;
 
@@ -36,6 +40,8 @@ pub struct Requete {
 pub struct Reponse {
     pub code: u16,
     pub corps: Vec<u8>,
+    /// En-têtes de la réponse, noms en minuscules (le cœur n'en lit qu'un : `x-pointage-delai`).
+    pub entetes: Vec<(String, String)>,
 }
 
 /// Porte une requête. Une erreur, c'est seulement « pas de réponse » (réseau, délai) ;
@@ -80,6 +86,8 @@ pub mod reglage {
     /// Dernier rang lu sur le nœud, puis dans la boîte.
     pub const RANG: &str = "rang";
     pub const RANG_BOITE: &str = "rang_boite";
+    /// Délai de synchro conseillé par la boîte (s), absent si elle n'en donne pas.
+    pub const DELAI_BOITE: &str = "delai_boite";
     /// Heure de la dernière synchro réussie (ms).
     pub const DERNIERE_SYNCHRO: &str = "derniere_synchro";
     /// Adhésion interrompue : genèse attendue, à réarmer à l'ouverture.
@@ -134,6 +142,9 @@ fn message_erreur(code: u16, corps: &[u8]) -> String {
 struct Http<'a> {
     base: String,
     t: &'a dyn Transport,
+    /// Délai conseillé lu sur la dernière réponse : `None` tant qu'aucune réponse n'est
+    /// venue, `Some(None)` si elle n'en portait pas.
+    delai: std::cell::Cell<Option<Option<u32>>>,
 }
 
 type Entetes = Vec<(String, String)>;
@@ -143,6 +154,7 @@ impl<'a> Http<'a> {
         Self {
             base: adresse.trim().trim_end_matches('/').to_string(),
             t,
+            delai: std::cell::Cell::new(None),
         }
     }
 
@@ -168,6 +180,13 @@ impl<'a> Http<'a> {
                 delai_ms,
             })
             .map_err(ErreurHttp::Reseau)?;
+        // Lu avant l'interprétation du code : un 429 porte aussi le délai à respecter.
+        self.delai.set(Some(
+            r.entetes
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case(ENTETE_DELAI))
+                .and_then(|(_, v)| v.trim().parse::<u32>().ok()),
+        ));
         match r.code {
             300..=399 => Err(ErreurHttp::Redirection),
             400.. => Err(ErreurHttp::Code(r.code, message_erreur(r.code, &r.corps))),
@@ -539,8 +558,32 @@ impl<'a> Synchro<'a> {
         let Some(b) = self.boite()? else {
             return Ok(());
         };
+        let r = self.echanger_boite(&b, o);
+        self.noter_delai(&b)?;
+        r
+    }
+
+    /// Retient le délai de synchro que la boîte vient de conseiller (ADR 0023), ou l'oublie
+    /// si sa réponse n'en portait pas. Sans réponse du tout, l'ancien délai reste.
+    fn noter_delai(&self, b: &Boite) -> Result<(), String> {
+        match b.http.delai.get() {
+            Some(d) => self.regler(reglage::DELAI_BOITE, d.map(|d| d.to_string()).as_deref()),
+            None => Ok(()),
+        }
+    }
+
+    /// Délai (s) que la boîte demande avant la prochaine synchro. `None` : boîte sans
+    /// délai (Docker, attente longue). Sert aussi à savoir que la boîte ne réveille pas.
+    pub fn delai_boite(&self) -> Result<Option<u32>, String> {
+        Ok(self
+            .j()
+            .reglage(reglage::DELAI_BOITE)?
+            .and_then(|v| v.parse().ok()))
+    }
+
+    fn echanger_boite(&self, b: &Boite, o: &Options) -> Result<(), String> {
         // Les photos d'abord, pour qu'elles soient là quand l'événement arrive.
-        self.deposer_photos_boite(&b)?;
+        self.deposer_photos_boite(b)?;
         let a_deposer = self.j().a_deposer()?;
         for (hash, octets) in a_deposer {
             b.deposer(octets)?;
@@ -559,7 +602,7 @@ impl<'a> Synchro<'a> {
             j.reessayer_en_attente()?;
             j.regler(reglage::RANG_BOITE, Some(&rang.to_string()))?;
         }
-        self.telecharger_photos_boite(&b, o)
+        self.telecharger_photos_boite(b, o)
     }
 
     /// Dépose dans la boîte mes photos pas encore déposées. Même avec un nœud : un
@@ -610,11 +653,14 @@ impl<'a> Synchro<'a> {
         Ok(())
     }
 
-    /// Attente longue sur la boîte : vrai s'il y a du nouveau à synchroniser.
+    /// Attente longue sur la boîte : vrai s'il y a du nouveau à synchroniser. Une boîte à
+    /// délai (ADR 0023) répond tout de suite : l'appelant doit alors attendre `delai_boite`.
     pub fn attendre_boite(&self) -> Result<bool, String> {
         let b = self.boite()?.ok_or("Aucune boîte réglée.")?;
         let depuis = self.j().reglage_nombre(reglage::RANG_BOITE)?;
-        Ok(b.attendre(depuis)? > depuis)
+        let r = b.attendre(depuis);
+        self.noter_delai(&b)?;
+        Ok(r? > depuis)
     }
 
     /// Clé publique VAPID de la boîte (base64url), pour s'abonner aux réveils.

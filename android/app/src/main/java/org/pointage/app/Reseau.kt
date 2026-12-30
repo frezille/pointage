@@ -35,7 +35,11 @@ object TransportAndroid : Transport {
             }
             val code = c.responseCode
             val flux = if (code < 400) c.inputStream else c.errorStream
-            return Reponse(code.toUShort(), flux?.use { it.readBytes() } ?: ByteArray(0))
+            // Noms en minuscules ; la ligne d'état (clé nulle) n'est pas un en-tête.
+            val entetes = c.headerFields
+                .mapNotNull { (nom, valeurs) -> nom?.let { it.lowercase() to valeurs.last() } }
+                .toMap()
+            return Reponse(code.toUShort(), flux?.use { it.readBytes() } ?: ByteArray(0), entetes)
         } catch (e: IOException) {
             throw ErreurPointage.Refus("Serveur injoignable : ${e.message ?: e.javaClass.simpleName}")
         } finally {
