@@ -1,0 +1,12 @@
+{
+  "name": "pointage-boite-worker",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "scripts": {
+    "dev": "wrangler dev --local --port 8787",
+    "test": "node tests/protocole.test.mjs"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  }
+}

@@ -1,0 +1,26 @@
+name = "pointage-boite"
+main = "build/worker/shim.mjs"
+compatibility_date = "2026-12-01"
+
+[build]
+command = "worker-build --release"
+
+[durable_objects]
+bindings = [
+  { name = "BOITE", class_name = "Boite" },
+  { name = "ANNUAIRE", class_name = "Annuaire" },
+]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Boite", "Annuaire"]
+
+# Réglages (équivalents des variables POINTAGE_BOITE_* de la boîte Docker).
+[vars]
+POINTAGE_BOITE_FICHIERS_JOURS = "30"
+POINTAGE_BOITE_QUOTA_MO = "200"
+POINTAGE_BOITE_MAX = "10"
+# Requêtes par boîte et par jour avant de ralentir les téléphones (voir docs/boite.md).
+POINTAGE_REQUETES_JOUR = "5000"
+# "1" : ajoute x-pointage-mesure (lignes lues et écrites) aux réponses, pour mesurer.
+POINTAGE_MESURES = "0"
