@@ -46,12 +46,12 @@ import kotlinx.coroutines.withContext
 import com.journeyapps.barcodescanner.ScanContract
 import com.journeyapps.barcodescanner.ScanOptions
 import org.pointage.app.Arriere
-import org.pointage.app.DefiConsole
-import org.pointage.app.lireDefiConsole
 import org.pointage.app.REFUS_DEJA_UN_NOEUD
-import org.pointage.app.lireRattachement
-import org.pointage.app.ProvenanceConsole
-import org.pointage.app.QrRattachement
+import uniffi.pointage_ffi.DefiConsole
+import uniffi.pointage_ffi.Provenance
+import uniffi.pointage_ffi.Rattachement
+import uniffi.pointage_ffi.lireDefiConsole
+import uniffi.pointage_ffi.lireRattachement
 import org.pointage.app.Etat
 import org.pointage.app.Vue
 
@@ -70,7 +70,7 @@ fun Parametres(etat: Etat, retour: Vue) {
     }
     val responsable = etat.role == "responsable"
     var defi by remember { mutableStateOf<DefiConsole?>(null) }
-    var rattachement by remember { mutableStateOf<QrRattachement?>(null) }
+    var rattachement by remember { mutableStateOf<Rattachement?>(null) }
     var resultat by remember { mutableStateOf<String?>(null) }
     val scan = rememberLauncherForActivityResult(ScanContract()) { r ->
         r.contents?.let { t ->
@@ -145,7 +145,7 @@ fun Parametres(etat: Etat, retour: Vue) {
 /** Confirmation avant d'ouvrir la console : elle montre les données de toute l'équipe. */
 @Composable
 private fun ConfirmerConsole(etat: Etat, defi: DefiConsole, fermer: () -> Unit, ouverte: () -> Unit) {
-    var p by remember(defi) { mutableStateOf<ProvenanceConsole?>(null) }
+    var p by remember(defi) { mutableStateOf<Provenance?>(null) }
     LaunchedEffect(defi) { etat.lireProvenance(defi, { p = it }, fermer) }
     val cf = couleursFil()
     AlertDialog(
@@ -170,12 +170,12 @@ private fun ConfirmerConsole(etat: Etat, defi: DefiConsole, fermer: () -> Unit, 
 
 /** Confirmation avant de rattacher un nœud : il recevra tout le journal de l'entreprise. */
 @Composable
-private fun ConfirmerRattachement(etat: Etat, qr: QrRattachement, fermer: () -> Unit, fait: () -> Unit) {
+private fun ConfirmerRattachement(etat: Etat, qr: Rattachement, fermer: () -> Unit, fait: () -> Unit) {
     AlertDialog(
         onDismissRequest = fermer,
         title = { Text("Rattacher ce nœud ?") },
         text = { Text("${qr.origine}\n\nCe nœud recevra tout le journal de l'entreprise. Vérifie que c'est bien l'adresse de ton nœud.") },
-        confirmButton = { TextButton({ fermer(); etat.rattacherNoeud(qr.origine, qr.code, fait) }) { Text("Rattacher") } },
+        confirmButton = { TextButton({ fermer(); etat.rattacherNoeud(qr, fait) }) { Text("Rattacher") } },
         dismissButton = { TextButton(fermer) { Text("Annuler") } },
     )
 }

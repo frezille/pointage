@@ -6,3 +6,5 @@ pub mod chantiers;
 pub mod equipements;
 pub mod heures;
 pub mod journal;
+pub mod liens;
+pub mod synchro;

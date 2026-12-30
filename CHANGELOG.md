@@ -2,6 +2,12 @@
 
 ## Non publié
 
+### Synchro dans le cœur Rust (ADR 0017)
+- Règle d'architecture : l'affichage est natif de chaque système, tout le reste passe dans le cœur Rust, pour préparer une appli iOS sans réécrire la logique.
+- La synchro (nœud, boîte, photos, maillons), l'adhésion par lien, la console du nœud, le rattachement par QR et la lecture des liens et des QR quittent le Kotlin pour `pointage-core` (modules `synchro` et `liens`). Android ne fournit plus que le transport HTTP (`TransportAndroid`), les tâches de fond et l'affichage.
+- Les réglages de synchro (adresses, rangs lus, photos déposées ou expirées) passent des préférences Android à la base de l'appareil ; ils sont repris une fois, automatiquement, à la mise à jour.
+- Messages d'erreur du nœud et de la boîte lisibles partout (champ « erreur » de la réponse).
+
 ### Total des heures avec tous les trajets (ADR 0021)
 - Cœur : `Journee::total_min()` = retour − départ − pause, tous trajets compris ; `Totaux.total`. Le « sur site » reste calculé (total − trajets). Tests : somme avec trajets dépôt, domicile et autres, sans pause, brouillons.
 - Appli Android, Semaine : le gros chiffre de l'en-tête, le total de chaque jour et de chaque pointage comptent les trajets. Le détail passe en icônes suivies de la durée (sur site, trajets dépôt, domicile, autres) avec libellé d'accessibilité ; la pause s'affiche à côté des horaires. Totaux de la semaine et de l'export calculés sur le même critère que les lignes (jour de la journée).

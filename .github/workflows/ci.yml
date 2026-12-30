@@ -6,6 +6,12 @@ on:
     branches: [develop, main]
   pull_request:
 
+# gitleaks-action lit la liste des commits d'une pull request : sans
+# pull-requests: read, le jeton par défaut est refusé (403).
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
   secrets:
     runs-on: ubuntu-latest
