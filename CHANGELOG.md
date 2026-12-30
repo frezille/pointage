@@ -2,6 +2,9 @@
 
 ## Non publié
 
+### Total des heures partout (suite de l'ADR 0021)
+- Appli Android : la saisie du pointage (total en gros, sur site et trajets en icônes), la bulle du fil, la feuille de détail d'un pointage et la feuille de rattachement d'un brouillon affichent le total avec trajets au lieu du « sur site ». L'aperçu d'un pointage rattaché devient « Pointage 9h15 ».
+
 ### Total des heures avec tous les trajets (ADR 0021)
 - Cœur : `Journee::total_min()` = retour − départ − pause, tous trajets compris ; `Totaux.total`. Le « sur site » reste calculé (total − trajets). Tests : somme avec trajets dépôt, domicile et autres, sans pause, brouillons.
 - Appli Android, Semaine : le gros chiffre de l'en-tête, le total de chaque jour et de chaque pointage comptent les trajets. Le détail passe en icônes suivies de la durée (sur site, trajets dépôt, domicile, autres) avec libellé d'accessibilité ; la pause s'affiche à côté des horaires. Totaux de la semaine et de l'export calculés sur le même critère que les lignes (jour de la journée).

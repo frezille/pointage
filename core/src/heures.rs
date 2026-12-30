@@ -52,7 +52,7 @@ impl Journee {
     /// Corps de la `pointage.journee` qui rattache ce brouillon à `canal` :
     /// mêmes horaires, le chantier en plus, et le renvoi au brouillon.
     pub fn corps_rattachement(&self, canal: &str) -> Value {
-        let s = self.sur_site_min();
+        let s = self.total_min();
         let mut c = json!({
             "canal": canal, "brouillon": self.hash, "jour": self.jour,
             "depart": {"heure": self.depart, "lieu": self.lieu_depart},
@@ -60,7 +60,7 @@ impl Journee {
             "trajet_aller_min": self.trajet_aller_min,
             "trajet_retour_min": self.trajet_retour_min,
             "pause_min": self.pause_min,
-            "apercu": format!("Pointage {}h{:02} sur site", s / 60, s % 60),
+            "apercu": format!("Pointage {}h{:02}", s / 60, s % 60),
         });
         if !self.note.is_empty() {
             c["note"] = json!(self.note);

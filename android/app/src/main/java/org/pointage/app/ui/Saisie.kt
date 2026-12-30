@@ -80,6 +80,8 @@ fun Saisie(etat: Etat, canal: String, corrige: Journee?, jourInitial: String? = 
     val lendemain = retour <= depart
     val amplitude = (if (lendemain) retour + 1440 else retour) - depart
     val surSite = amplitude - aller - retourMin - pause
+    // Total = retour − départ − pause : tous les trajets y sont compris (ADR 0021).
+    val total = amplitude - pause
     val chantier = etat.chantiers().firstOrNull { it.id == canal }
 
     Scaffold(topBar = {
@@ -120,8 +122,12 @@ fun Saisie(etat: Etat, canal: String, corrige: Journee?, jourInitial: String? = 
                 border = BorderStroke(2.dp, Orange)) {
                 Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.Bottom) {
                     Column(Modifier.weight(1f)) {
-                        Text("Temps sur site", fontSize = 13.sp)
-                        Text(if (surSite > 0) hm(surSite.toLong()) else "—", fontSize = 36.sp, fontWeight = FontWeight.Bold)
+                        Text("Total", fontSize = 13.sp)
+                        Text(if (surSite > 0) hm(total.toLong()) else "—", fontSize = 36.sp, fontWeight = FontWeight.Bold)
+                        if (surSite > 0) Row(Modifier.padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                            Puce(couleursFil(), Pictos.horloge, "Sur site", surSite.toLong())
+                            Puce(couleursFil(), Pictos.trajet, "Trajets", (aller + retourMin).toLong())
+                        }
                     }
                     Column(horizontalAlignment = Alignment.End) {
                         Text("Amplitude", fontSize = 13.sp)
@@ -141,7 +147,7 @@ fun Saisie(etat: Etat, canal: String, corrige: Journee?, jourInitial: String? = 
                         .put("depart", JSONObject().put("heure", instant(depart, false)).put("lieu", lieuDepart))
                         .put("retour", JSONObject().put("heure", instant(retour, lendemain)).put("lieu", lieuRetour))
                         .put("trajet_aller_min", aller).put("trajet_retour_min", retourMin).put("pause_min", pause)
-                        .put("apercu", "Pointage ${hm(surSite.toLong())} sur site")
+                        .put("apercu", "Pointage ${hm(total.toLong())}")
                     val fini = retour_
                     if (brouillon) {
                         if (note.isNotBlank()) corps.put("note", note.trim())
