@@ -58,16 +58,16 @@ private fun lieu(l: String) = when (l) {
 }
 
 private val ENTETE_CSV = listOf(
-    "Jour", "Membre", "Chantier", "Départ", "Lieu de départ", "Retour", "Lieu de retour",
-    "Trajet aller (min)", "Trajet retour (min)", "Pause (min)", "Sur site (min)", "Corrigé", "Motifs",
+    "Jour", "Membre", "Chantier", "Départ", "Retour", "Pause (min)", "Total (min)", "Sur site (min)",
+    "Trajet aller (min)", "Trajet retour (min)", "Lieu de départ", "Lieu de retour", "Corrigé", "Motifs",
 )
 
 /** Même colonnes et même format que `csv()` de la console, séparateur « ; », fin de ligne CRLF. */
 fun csv(journees: List<Journee>, membre: String, chantier: (String) -> String): String {
     val lignes = journees.map { j ->
         listOf(
-            j.jour, membre, chantier(j.canal), heureEspacee(j.depart), lieu(j.lieuDepart), heureEspacee(j.retour), lieu(j.lieuRetour),
-            j.trajetAllerMin, j.trajetRetourMin, j.pauseMin, j.surSiteMin, if (j.corrige) "oui" else "non", j.motifs.joinToString(" | "),
+            j.jour, membre, chantier(j.canal), heureEspacee(j.depart), heureEspacee(j.retour), j.pauseMin, j.totalMin, j.surSiteMin,
+            j.trajetAllerMin, j.trajetRetourMin, lieu(j.lieuDepart), lieu(j.lieuRetour), if (j.corrige) "oui" else "non", j.motifs.joinToString(" | "),
         )
     }
     return (listOf(ENTETE_CSV) + lignes).joinToString("\r\n", postfix = "\r\n") { l -> l.joinToString(";") { cellule(it) } }
@@ -77,7 +77,7 @@ private fun hmPdf(min: Long) = "${min / 60}:${(min % 60).toString().padStart(2, 
 
 private fun horaire(ms: Long) = heureEspacee(ms).replace(" h ", ":").trimStart('0').ifEmpty { "0" }
 
-/** Page A4 en points (595 × 842), tableau Jour / Chantier / Horaires / Trajets / Pause / Sur site. */
+/** Page A4 en points (595 × 842), tableau Jour / Chantier / Horaires / Pause / Total / dont sur site / dont trajets. */
 private class PageFeuille(val doc: PdfDocument) {
     val gauche = 40f
     val droite = 555f
@@ -123,16 +123,18 @@ private class PageFeuille(val doc: PdfDocument) {
 }
 
 private const val X_CHANTIER = 92f
-private const val X_HORAIRES = 255f
-private const val X_TRAJETS = 400f
-private const val X_PAUSE = 455f
-private const val X_SURSITE = 555f
+private const val X_HORAIRES = 245f
+private const val X_PAUSE = 340f
+private const val X_TOTAL = 400f
+private const val X_SURSITE = 480f
+private const val X_TRAJETS = 555f
 
 private fun enteteTableau(f: PageFeuille) {
     f.y += 14f
     f.c.drawText("Jour", f.gauche, f.y, f.gras); f.c.drawText("Chantier", X_CHANTIER, f.y, f.gras)
     f.c.drawText("Horaires", X_HORAIRES, f.y, f.gras)
-    f.droit("Trajets", X_TRAJETS, f.gras); f.droit("Pause", X_PAUSE, f.gras); f.droit("Sur site", X_SURSITE, f.gras)
+    f.droit("Pause", X_PAUSE, f.gras); f.droit("Total", X_TOTAL, f.gras)
+    f.droit("dont sur site", X_SURSITE, f.gras); f.droit("dont trajets", X_TRAJETS, f.gras)
     f.y += 4f
     f.ligne(f.noir)
 }
@@ -142,9 +144,10 @@ private fun ligneJournee(f: PageFeuille, j: Journee, chantier: String) {
     f.c.drawText(fJour.format(LocalDate.parse(j.jour)), f.gauche, f.y, f.noir)
     f.c.drawText(f.tronque(chantier + if (j.corrige) " *" else "", f.noir, X_HORAIRES - X_CHANTIER - 8f), X_CHANTIER, f.y, f.noir)
     f.c.drawText("${horaire(j.depart)}–${horaire(j.retour)}", X_HORAIRES, f.y, f.noir)
-    f.droit(hmPdf(j.trajetAllerMin + j.trajetRetourMin), X_TRAJETS, f.noir)
     f.droit(if (j.pauseMin > 0) hmPdf(j.pauseMin) else "–", X_PAUSE, f.noir)
+    f.droit(hmPdf(j.totalMin), X_TOTAL, f.gras)
     f.droit(hmPdf(j.surSiteMin), X_SURSITE, f.noir)
+    f.droit(hmPdf(j.trajetAllerMin + j.trajetRetourMin), X_TRAJETS, f.noir)
     f.y += 4f
     f.ligne()
 }
@@ -155,10 +158,11 @@ private fun totalEtPied(f: PageFeuille, js: List<Journee>, t: Totaux, depuisLe: 
     f.ligne(f.noir)
     f.y += 14f
     f.c.drawText("Total · $jours jour${if (jours > 1) "s" else ""}", f.gauche, f.y, f.gras)
-    f.droit(hmPdf(js.sumOf { it.trajetAllerMin + it.trajetRetourMin }), X_TRAJETS, f.gras)
     f.droit(hmPdf(js.sumOf { it.pauseMin }), X_PAUSE, f.gras)
+    f.droit(hmPdf(js.sumOf { it.totalMin }), X_TOTAL, f.gras)
     f.droit(hmPdf(js.sumOf { it.surSiteMin }), X_SURSITE, f.gras)
-    val texte = "Trajets : dépôt ${hmPdf(t.trajetAtelier)} · domicile ${hmPdf(t.trajetDomicile)}" +
+    f.droit(hmPdf(js.sumOf { it.trajetAllerMin + it.trajetRetourMin }), X_TRAJETS, f.gras)
+    val texte = "La pause est déjà retirée du total. Trajets : dépôt ${hmPdf(t.trajetAtelier)} · domicile ${hmPdf(t.trajetDomicile)}" +
         (if (t.trajetAutre > 0) " · autres ${hmPdf(t.trajetAutre)}" else "") +
         (if (js.any { it.corrige }) ". * journée corrigée" else "") +
         ". Établi le $depuisLe depuis le journal signé de Pointage ; la qualification (heures sup., trajets payés) reste à faire par l'employeur."
@@ -166,7 +170,7 @@ private fun totalEtPied(f: PageFeuille, js: List<Journee>, t: Totaux, depuisLe: 
     f.coupe(texte, f.gris, f.droite - f.gauche).forEach { f.y += 12f; f.c.drawText(it, f.gauche, f.y, f.gris) }
 }
 
-/** PageFeuille d'heures PDF (PdfDocument d'Android) : une ligne par journée, pagination, total et pied. */
+/** Feuille d'heures PDF (PdfDocument d'Android) : une ligne par journée, pagination, total et pied. */
 fun pdf(
     prenom: String, entreprise: String, periode: Periode, js: List<Journee>, t: Totaux,
     chantier: (String) -> String, aujourdhui: LocalDate, sortie: File,
@@ -174,10 +178,12 @@ fun pdf(
     val doc = PdfDocument()
     val f = PageFeuille(doc)
     f.nouvellePage()
-    f.c.drawText("PageFeuille d'heures · $prenom", f.gauche, f.y, Paint(f.gras).apply { textSize = 15f })
+    f.c.drawText("Feuille d'heures · $prenom", f.gauche, f.y, Paint(f.gras).apply { textSize = 15f })
     f.y += 16f
     val sous = listOf(entreprise, periode.texte).filter { it.isNotBlank() }.joinToString(" · ")
     f.c.drawText(sous, f.gauche, f.y, Paint(f.gris).apply { textSize = 11f })
+    f.y += 14f
+    f.c.drawText("Total = retour − départ − pause = sur site + trajets", f.gauche, f.y, f.gras)
     enteteTableau(f)
     for (j in js) {
         if (f.y + 20f > f.bas) { f.nouvellePage(); f.y -= 14f; enteteTableau(f) }
@@ -212,4 +218,12 @@ fun partager(contexte: Context, fichier: File, type: String) {
     val envoi = Intent(Intent.ACTION_SEND).setType(type).putExtra(Intent.EXTRA_STREAM, uri)
         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     contexte.startActivity(Intent.createChooser(envoi, "Partager"))
+}
+
+/** Ouvre le fichier directement dans l'appli installée (lecteur PDF, tableur). Faux si aucune ne sait le lire. */
+fun ouvrir(contexte: Context, fichier: File, type: String): Boolean {
+    val uri = FileProvider.getUriForFile(contexte, "${contexte.packageName}.exports", fichier)
+    val vue = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type)
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    return try { contexte.startActivity(vue); true } catch (_: android.content.ActivityNotFoundException) { false }
 }
