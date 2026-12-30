@@ -4,7 +4,9 @@
 
 use pointage_core::boite;
 use pointage_core::chantiers;
+use pointage_core::clients;
 use pointage_core::equipements;
+use pointage_core::formulaires;
 use pointage_core::heures;
 use pointage_core::journal::{self, Journal};
 use std::sync::{Arc, Mutex};
@@ -80,6 +82,42 @@ pub struct FicheChantier {
     pub client: String,
     pub motif: String,
     pub equipements: Vec<String>,
+}
+
+/// Un client et ce qu'on sait de lui (ADR 0022).
+#[derive(uniffi::Record)]
+pub struct ClientResume {
+    pub nom: String,
+    pub machines: u32,
+    pub chantiers: u32,
+    pub derniere_ts: i64,
+}
+
+/// Dernières valeurs connues d'une machine d'après ses rapports (ADR 0022).
+#[derive(uniffi::Record)]
+pub struct FicheMachine {
+    pub marque: String,
+    pub numero_serie: String,
+    pub compteur: Option<f64>,
+    pub ts: i64,
+}
+
+/// Une machine d'un client (ADR 0022).
+#[derive(uniffi::Record)]
+pub struct MachineResume {
+    pub nom: String,
+    pub interventions: u32,
+    pub derniere_ts: i64,
+}
+
+/// Un chantier vu comme une intervention (ADR 0022).
+#[derive(uniffi::Record)]
+pub struct InterventionResume {
+    pub canal: String,
+    pub motif: String,
+    pub auteur: String,
+    pub ts: i64,
+    pub cloture: bool,
 }
 
 /// Un équipement connu chez un client (ADR 0019).
@@ -453,6 +491,93 @@ impl Appareil {
                 (h, fiche)
             })
             .collect())
+    }
+
+    /// Modèles de formulaire fournis, en JSON (ADR 0022).
+    pub fn formulaires_disponibles(&self) -> Vec<String> {
+        formulaires::modeles()
+            .iter()
+            .map(|m| m.to_string())
+            .collect()
+    }
+
+    /// Un modèle de formulaire par id et version (la dernière si absente), en JSON.
+    pub fn modele_formulaire(&self, id: String, version: Option<u32>) -> Option<String> {
+        formulaires::modele(&id, version).map(|m| m.to_string())
+    }
+
+    /// Envoie un formulaire rempli dans le fil : `valeurs` est un objet JSON indexé
+    /// par id de champ ; le cœur le contrôle contre le modèle (ADR 0022).
+    pub fn envoyer_formulaire(
+        &self,
+        canal: String,
+        modele: String,
+        machine: Option<String>,
+        valeurs: String,
+    ) -> R<String> {
+        let v: serde_json::Value =
+            serde_json::from_str(&valeurs).map_err(|e| ErreurPointage::from(e.to_string()))?;
+        let corps = formulaires::corps_reponse(&canal, &modele, machine.as_deref(), &v)
+            .map_err(ErreurPointage::from)?;
+        Ok(self.j().emettre("formulaire.reponse", corps)?)
+    }
+
+    /// Tous les clients avec leurs machines et chantiers (ADR 0022).
+    pub fn clients(&self) -> R<Vec<ClientResume>> {
+        Ok(clients::clients(&self.j().evenements()?)
+            .into_iter()
+            .map(|c| ClientResume {
+                nom: c.nom,
+                machines: c.machines,
+                chantiers: c.chantiers,
+                derniere_ts: c.derniere_ts,
+            })
+            .collect())
+    }
+
+    /// Machines d'un client, la plus récemment visitée d'abord (ADR 0022).
+    pub fn machines_du_client(&self, client: String) -> R<Vec<MachineResume>> {
+        Ok(
+            clients::machines_du_client(&self.j().evenements()?, &client)
+                .into_iter()
+                .map(|m| MachineResume {
+                    nom: m.nom,
+                    interventions: m.interventions,
+                    derniere_ts: m.derniere_ts,
+                })
+                .collect(),
+        )
+    }
+
+    /// Marque, n° de série et compteur connus d'une machine (ADR 0022).
+    pub fn fiche_machine(&self, client: String, machine: String) -> R<FicheMachine> {
+        let f = clients::fiche_machine(&self.j().evenements()?, &client, &machine);
+        Ok(FicheMachine {
+            marque: f.marque,
+            numero_serie: f.numero_serie,
+            compteur: f.compteur,
+            ts: f.ts,
+        })
+    }
+
+    /// Interventions d'un client, ou d'une de ses machines, récentes d'abord (ADR 0022).
+    pub fn interventions(
+        &self,
+        client: String,
+        machine: Option<String>,
+    ) -> R<Vec<InterventionResume>> {
+        Ok(
+            clients::interventions(&self.j().evenements()?, &client, machine.as_deref())
+                .into_iter()
+                .map(|i| InterventionResume {
+                    canal: i.canal,
+                    motif: i.motif,
+                    auteur: i.auteur,
+                    ts: i.ts,
+                    cloture: i.cloture,
+                })
+                .collect(),
+        )
     }
 
     /// Clients connus, corrections comprises, sans doublon, le plus récent d'abord.

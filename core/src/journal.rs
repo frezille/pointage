@@ -67,7 +67,7 @@ const LIEUX_JOURNEE: [&str; 3] = ["atelier", "domicile", "autre"];
 /// Les types qui donnent ou retirent des droits (entreprise, invitation, invitation.annulation, membre,
 /// membre.role, membre.exclusion, boite.cle) sont ici :
 /// ils ne peuvent jamais passer pour un type inconnu.
-const TYPES_CONNUS: [&str; 19] = [
+const TYPES_CONNUS: [&str; 20] = [
     "entreprise",
     "invitation",
     "invitation.annulation",
@@ -80,6 +80,7 @@ const TYPES_CONNUS: [&str; 19] = [
     "canal.reouverture",
     "canal.equipement",
     "canal.modification",
+    "formulaire.reponse",
     "pointage",
     "correction",
     "oubli",
@@ -574,6 +575,15 @@ impl Journal {
                     return Err("équipement : chantier clôturé".into());
                 }
                 crate::equipements::valider(&corps["ajoute"])?;
+            }
+            "formulaire.reponse" if ctx.terrain => {
+                if !self.canal_existe(&corps["canal"])? {
+                    return Err("formulaire : canal inconnu".into());
+                }
+                if self.canal_clos(corps["canal"].as_str().unwrap_or(""))? {
+                    return Err("formulaire : chantier clôturé".into());
+                }
+                crate::formulaires::valider_reponse(corps)?;
             }
             "canal.modification" if ctx.terrain => {
                 if !self.canal_existe(&corps["canal"])? {
@@ -1808,6 +1818,53 @@ pub(crate) mod tests {
             json!({"canal":canal,"fichier":"b".repeat(64),"taille":10}),
         );
         assert!(j.ajouter(&t.0, &t.1).unwrap_err().contains("clôturé"));
+        std::fs::remove_dir_all(d).unwrap();
+    }
+
+    #[test]
+    fn formulaire_reponse_admis_puis_refuse_si_clos_ou_invalide() {
+        let (mut j, d, k, cle, dernier) = entreprise_adoptee();
+        let i = invitation(&k, &cle, 2, &dernier, "TECH-0001", "technicien");
+        j.ajouter(&i.0, &i.1).unwrap();
+        let c = ev(
+            &k,
+            &cle,
+            3,
+            Some(&h(&i)),
+            "canal.creation",
+            json!({"client":"C"}),
+        );
+        j.ajouter(&c.0, &c.1).unwrap();
+        let (kt, ct) = appareil();
+        let m = ev(
+            &kt,
+            &ct,
+            0,
+            None,
+            "membre",
+            json!({"code":"TECH-0001","nom":"Bob"}),
+        );
+        j.ajouter(&m.0, &m.1).unwrap();
+        let canal = h(&c);
+        let v = json!({"type":"Dépannage","remise_en_route":"À revoir"});
+        let bon = crate::formulaires::corps_reponse(&canal, "rapport-intervention", Some("P3"), &v)
+            .unwrap();
+        let mauvais = json!({"canal":canal,"modele":"rapport-intervention","version":1,"valeurs":{"type":"Autre"}});
+        let r = ev(&kt, &ct, 1, Some(&h(&m)), "formulaire.reponse", mauvais);
+        assert!(j.ajouter(&r.0, &r.1).is_err());
+        let r = ev(&kt, &ct, 1, Some(&h(&m)), "formulaire.reponse", bon.clone());
+        j.ajouter(&r.0, &r.1).unwrap();
+        let x = ev(
+            &k,
+            &cle,
+            4,
+            Some(&h(&c)),
+            "canal.cloture",
+            json!({"canal":canal}),
+        );
+        j.ajouter(&x.0, &x.1).unwrap();
+        let r2 = ev(&kt, &ct, 2, Some(&h(&r)), "formulaire.reponse", bon);
+        assert!(j.ajouter(&r2.0, &r2.1).unwrap_err().contains("clôturé"));
         std::fs::remove_dir_all(d).unwrap();
     }
 

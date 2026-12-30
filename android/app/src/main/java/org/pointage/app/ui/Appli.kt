@@ -34,6 +34,10 @@ fun Appli(etat: Etat) {
             Vue.Chantiers -> Chantiers(etat)
             Vue.Semaine -> Semaine(etat)
             Vue.Equipe -> Equipe(etat)
+            Vue.Clients -> Clients(etat)
+            is Vue.Client -> ClientPage(etat, v.nom)
+            is Vue.Formulaire -> FormulaireEcran(etat, v.canal)
+            is Vue.Machine -> MachinePage(etat, v.client, v.nom)
             is Vue.Parametres -> Parametres(etat, v.depuis)
             Vue.NouveauChantier -> NouveauChantier(etat)
             is Vue.Fil -> Fil(etat, v.canal)
@@ -43,13 +47,14 @@ fun Appli(etat: Etat) {
     }
 }
 
-/** Barre basse : Chantiers, Semaine et Équipe, aux couleurs de la maquette (pas de NavigationBar Material). */
+/** Barre basse : Chantiers, Clients, Semaine et Équipe, aux couleurs de la maquette (pas de NavigationBar Material). */
 @Composable
 fun BarreBasse(etat: Etat) {
     val cf = couleursFil()
     val total = etat.chantiers().sumOf { etat.nonLus(it.id) }
     Row(Modifier.fillMaxWidth().background(cf.barreBasse).navigationBarsPadding()) {
         Onglet("Chantiers", Pictos.chat, etat.vue == Vue.Chantiers, total, Modifier.weight(1f)) { etat.onglet(Vue.Chantiers) }
+        Onglet("Clients", Pictos.clients, etat.vue is Vue.Clients || etat.vue is Vue.Client || etat.vue is Vue.Machine, 0, Modifier.weight(1f)) { etat.onglet(Vue.Clients) }
         Onglet("Semaine", Pictos.semaine, etat.vue == Vue.Semaine, 0, Modifier.weight(1f)) { etat.onglet(Vue.Semaine) }
         Onglet("Équipe", Pictos.equipe, etat.vue == Vue.Equipe, 0, Modifier.weight(1f)) { etat.onglet(Vue.Equipe) }
     }

@@ -9,6 +9,13 @@
 - Titre du PDF corrigé (« PageFeuille d'heures » → « Feuille d'heures »).
 - Console : l'API expose `total_min` ; seul le CSV change, les écrans de la console gardent leurs totaux « sur site » (à traiter avec une maquette).
 
+### Clients, machines et formulaires
+- ADR 0022 (accepté) : vue clients et machines calculée dans le cœur, formulaires décrits en données (un seul modèle fourni, non modifiable).
+- Cœur : vue clients, machines et historique (`core/src/clients.rs`), exposée au pont Kotlin.
+- Formulaires : modèle « Rapport d'intervention » en données (`core/src/formulaires.rs`), événement `formulaire.reponse`, écran de saisie construit d'après le modèle et carte dans le fil (bouton formulaire de la barre du fil).
+- Fiche machine : marque, n° de série et compteur du dernier rapport, préremplis dans le formulaire.
+- Appli Android : onglet Clients (liste des clients, machines d'un client, historique d'une machine).
+
 ### Corrections Semaine, retour et export
 - Appli Android, Semaine : toucher la date d'un jour (même avec un pointage) ouvre le choix du chantier pour ce jour ; balayage horizontal de la liste pour changer de semaine ; la semaine regardée et la position de la liste sont gardées quand on ouvre un pointage puis qu'on revient.
 - Appli Android, retour : pile de navigation générale dans `Etat` (`retour()`, `onglet()`, `remplacer()`), le retour revient à l'écran d'où l'on vient (fil ouvert depuis la semaine, saisie, paramètres, nouveau chantier). Les onglets de la barre basse repartent d'une pile vide.
