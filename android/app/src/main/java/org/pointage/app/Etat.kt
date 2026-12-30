@@ -18,7 +18,10 @@ import org.json.JSONObject
 import uniffi.pointage_ffi.Appareil
 import uniffi.pointage_ffi.Envoi
 import uniffi.pointage_ffi.Journee
+import uniffi.pointage_ffi.ClientResume
 import uniffi.pointage_ffi.FicheChantier
+import uniffi.pointage_ffi.InterventionResume
+import uniffi.pointage_ffi.MachineResume
 import uniffi.pointage_ffi.SuggestionsEquipements
 
 /** Écran affiché. Pas de bibliothèque de navigation : un état suffit. */
@@ -26,6 +29,10 @@ sealed interface Vue {
     data object Chantiers : Vue
     data object Semaine : Vue
     data object Equipe : Vue
+    /** Clients, puis un client (nom vide : chantiers sans client), puis une machine (ADR 0022). */
+    data object Clients : Vue
+    data class Client(val nom: String) : Vue
+    data class Machine(val client: String, val nom: String) : Vue
     data object NouveauChantier : Vue
     /** Réglages de l'appareil ; `depuis` est l'onglet où revenir. */
     data class Parametres(val depuis: Vue) : Vue
@@ -348,6 +355,13 @@ class Etat(app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.Main) { remplacer(Vue.Fil(canal)) }
         withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
     }
+
+    /** Vue clients, machines et historique, calculée par le cœur (ADR 0022). */
+    fun clients(): List<ClientResume> = runCatching { appareil.clients() }.getOrDefault(emptyList())
+    fun machinesDuClient(client: String): List<MachineResume> =
+        runCatching { appareil.machinesDuClient(client) }.getOrDefault(emptyList())
+    fun interventions(client: String, machine: String?): List<InterventionResume> =
+        runCatching { appareil.interventions(client, machine) }.getOrDefault(emptyList())
 
     /** Clients déjà connus, corrections comprises, sans doublon (cœur). */
     fun clientsConnus(): List<String> = runCatching { appareil.clientsConnus() }.getOrDefault(emptyList())
