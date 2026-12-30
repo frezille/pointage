@@ -32,6 +32,8 @@ sealed interface Vue {
     /** Clients, puis un client (nom vide : chantiers sans client), puis une machine (ADR 0022). */
     data object Clients : Vue
     data class Client(val nom: String) : Vue
+    /** Formulaire fourni, à remplir dans le fil d'un chantier (ADR 0022). */
+    data class Formulaire(val canal: String) : Vue
     data class Machine(val client: String, val nom: String) : Vue
     data object NouveauChantier : Vue
     /** Réglages de l'appareil ; `depuis` est l'onglet où revenir. */
@@ -353,6 +355,20 @@ class Etat(app: Application) : AndroidViewModel(app) {
         val canal = withContext(Dispatchers.IO) { appareil.creerChantier(client, equipements, motif) }
         if (brouillon != null) withContext(Dispatchers.IO) { appareil.rattacherBrouillon(brouillon, canal) }
         withContext(Dispatchers.Main) { remplacer(Vue.Fil(canal)) }
+        withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
+    }
+
+    /** Modèle de formulaire (JSON du cœur) : le dernier fourni, ou une version précise. */
+    fun modeleFormulaire(id: String, version: Int? = null): JSONObject? =
+        runCatching { appareil.modeleFormulaire(id, version?.toUInt())?.let { JSONObject(it) } }.getOrNull()
+
+    fun modelesFormulaires(): List<JSONObject> =
+        runCatching { appareil.formulairesDisponibles().map { JSONObject(it) } }.getOrDefault(emptyList())
+
+    /** Envoie un formulaire rempli ; le cœur contrôle les valeurs contre le modèle. */
+    fun envoyerFormulaire(canal: String, modele: String, machine: String?, valeurs: JSONObject, ensuite: () -> Unit) = lancer {
+        withContext(Dispatchers.IO) { appareil.envoyerFormulaire(canal, modele, machine, valeurs.toString()) }
+        withContext(Dispatchers.Main) { ensuite() }
         withContext(Dispatchers.IO) { runCatching { synchro.lancer() } }
     }
 

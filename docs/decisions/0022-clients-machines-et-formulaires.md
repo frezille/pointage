@@ -1,6 +1,6 @@
 # ADR 0022 : vue clients et machines, formulaires décrits en données
 
-Date : 2026-12-30. Statut : proposé (maquette validée par l'utilisateur le 2026-12-30). Pas encore implémenté.
+Date : 2026-12-30. Statut : accepté (maquette validée par l'utilisateur le 2026-12-30). Lots A et B implémentés ; amendements ci-dessous.
 
 ## Contexte
 
@@ -29,3 +29,10 @@ Le fil d'un chantier sert de fiche d'intervention, mais le suivi d'une machine e
 - Le PDF d'intervention (lot B) et l'export de l'historique d'une machine se calculent dans le cœur.
 - Le compteur de la machine, la marque et le n° de série de la maquette ne sont pas dans le lot A : ils viendront comme champs du formulaire, pas comme fiche machine (à confirmer avec l'utilisateur).
 - Une étiquette mal orthographiée sépare l'historique d'une machine : le renommage est au backlog (docs/backlog/console.md).
+
+## Amendements (lot B, 2026-12-30)
+
+- Le modèle fourni est en version 1 sans les champs `photos` et `signature` : les fichiers d'un formulaire ne circulent pas encore (les fichiers réclamés, ADR 0011, ne connaissent que `message.photo`). Ils arriveront avec la version 2 du modèle, ce qui montre le versionnement du point 3. Les types `photos` et `signature` restent réservés.
+- La machine d'une réponse est choisie par l'appli parmi les équipements du chantier ; le cœur contrôle seulement sa longueur, pas son appartenance au chantier.
+- Une réponse n'est pas encore corrigeable : la correction d'un formulaire reste à définir (`correction` ne vise aujourd'hui que des pointages).
+- Le PDF d'intervention et la fiche machine (compteur, marque, n° de série) restent à décider.

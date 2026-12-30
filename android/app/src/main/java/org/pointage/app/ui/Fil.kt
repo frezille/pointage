@@ -13,6 +13,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -146,6 +147,7 @@ private fun BarreSaisie(etat: Etat, canal: String) {
             choisirPhoto.launch(androidx.activity.result.PickVisualMediaRequest(
                 androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly))
         }, enabled = !etat.occupe) { Icon(Pictos.photo, "Photo", tint = couleursFil().gris) }
+        IconButton({ etat.vue = Vue.Formulaire(canal) }, enabled = !etat.occupe) { Icon(Pictos.formulaire, "Formulaire", tint = couleursFil().gris) }
         Champ(texte, { texte = it.take(2000) }, Modifier.weight(1f), indice = "Message", uneLigne = false, coins = 22.dp)
         if (texte.isNotBlank()) {
             Button(
@@ -192,6 +194,7 @@ private fun Bulle(
                 else BullePointageAnnule(moi, envoye, c, bascule)
             }
         }
+        "formulaire.reponse" -> Rangee(moi, qui, quand(ts), deplie) { BulleFormulaire(etat, moi, envoye, c, bascule) }
         "message.photo" -> Rangee(moi, qui, quand(ts), deplie) {
             BullePhoto(etat, moi, envoye, c.optString("fichier"), c.optString("legende"), bascule)
         }
@@ -387,6 +390,40 @@ private fun BullePointage(j: Journee, moi: Boolean, envoye: Boolean, deplie: Boo
             }
         }
     }
+}
+
+/** Formulaire rempli : carte au contour orange, lignes « libellé : valeur » d'après le modèle de sa version. */
+@Composable
+private fun BulleFormulaire(etat: Etat, moi: Boolean, envoye: Boolean, c: JSONObject, bascule: () -> Unit) {
+    val cf = couleursFil()
+    val modele = remember(c.optString("modele"), c.optInt("version")) { etat.modeleFormulaire(c.optString("modele"), c.optInt("version")) }
+    val valeurs = c.optJSONObject("valeurs") ?: JSONObject()
+    Coque(moi, envoye, bascule) {
+        Column(Modifier.border(2.dp, Orange, RoundedCornerShape(10.dp)).padding(8.dp)) {
+            val titre = modele?.optString("nom") ?: c.optString("apercu").ifBlank { "Formulaire" }
+            Text(titre + c.optString("machine").let { if (it.isBlank()) "" else " · $it" }, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = Orange)
+            if (modele == null) Text("Modèle pas encore pris en charge. Mettre à jour l'appli.", fontSize = 12.sp, color = cf.gris)
+            else {
+                val champs = modele.optJSONArray("champs")
+                for (i in 0 until (champs?.length() ?: 0)) {
+                    val champ = champs!!.getJSONObject(i)
+                    val v = valeurs.opt(champ.optString("id")) ?: continue
+                    val texte = valeurTexte(v)
+                    Row(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(champ.optString("libelle"), color = cf.gris, fontSize = 14.sp)
+                        Text(texte, color = cf.texte, fontSize = 14.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Valeur d'un champ pour l'affichage : liste de cases en une phrase, nombre sans « .0 ». */
+fun valeurTexte(v: Any): String = when (v) {
+    is org.json.JSONArray -> (0 until v.length()).joinToString(", ") { v.optString(it) }
+    is Double -> if (v % 1.0 == 0.0) v.toLong().toString() else v.toString()
+    else -> v.toString()
 }
 
 /** Pointage annulé : même bulle, heures barrées (relues dans l'événement d'origine). */

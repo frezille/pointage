@@ -36,6 +36,7 @@ fun Appli(etat: Etat) {
             Vue.Equipe -> Equipe(etat)
             Vue.Clients -> Clients(etat)
             is Vue.Client -> ClientPage(etat, v.nom)
+            is Vue.Formulaire -> FormulaireEcran(etat, v.canal)
             is Vue.Machine -> MachinePage(etat, v.client, v.nom)
             is Vue.Parametres -> Parametres(etat, v.depuis)
             Vue.NouveauChantier -> NouveauChantier(etat)

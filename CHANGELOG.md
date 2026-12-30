@@ -12,6 +12,7 @@
 ### Clients, machines et formulaires
 - ADR 0022 (proposé) : vue clients et machines calculée dans le cœur, formulaires décrits en données (un seul modèle fourni, non modifiable).
 - Cœur : vue clients, machines et historique (`core/src/clients.rs`), exposée au pont Kotlin.
+- Formulaires : modèle « Rapport d'intervention » en données (`core/src/formulaires.rs`), événement `formulaire.reponse`, écran de saisie construit d'après le modèle et carte dans le fil (bouton formulaire de la barre du fil).
 - Appli Android : onglet Clients (liste des clients, machines d'un client, historique d'une machine).
 
 ### Corrections Semaine, retour et export

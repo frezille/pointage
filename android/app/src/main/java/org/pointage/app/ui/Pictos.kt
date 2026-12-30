@@ -28,6 +28,7 @@ object Pictos {
     val chat = trait("M4 5h16v11H9l-5 4z")
     val clients = trait("M4 20V9l5 3V9l5 3V5h6v15zM8 16h1M13 16h1M17 16h1")
     val machine = trait("M12 9a3 3 0 1 0 0.01 0M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1")
+    val formulaire = trait("M6 3h9l4 4v14H6zM14 3v5h5M9 12h7M9 16h7")
     val semaine = trait("M4 5h16v15H4zM4 10h16M9 3v4M15 3v4")
     val envoyer = trait("M4 12l16-8-6 16-3-7z")
     val equipe = trait("M9 11a3.5 3.5 0 1 0 0.01 0M2.5 20c0-3.5 3-5.5 6.5-5.5s6.5 2 6.5 5.5M17 8a3 3 0 0 1 0 6M18.5 15c2 .6 3 2.3 3 5")

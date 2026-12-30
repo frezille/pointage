@@ -6,6 +6,7 @@ use pointage_core::boite;
 use pointage_core::chantiers;
 use pointage_core::clients;
 use pointage_core::equipements;
+use pointage_core::formulaires;
 use pointage_core::heures;
 use pointage_core::journal::{self, Journal};
 use std::sync::{Arc, Mutex};
@@ -481,6 +482,35 @@ impl Appareil {
                 (h, fiche)
             })
             .collect())
+    }
+
+    /// Modèles de formulaire fournis, en JSON (ADR 0022).
+    pub fn formulaires_disponibles(&self) -> Vec<String> {
+        formulaires::modeles()
+            .iter()
+            .map(|m| m.to_string())
+            .collect()
+    }
+
+    /// Un modèle de formulaire par id et version (la dernière si absente), en JSON.
+    pub fn modele_formulaire(&self, id: String, version: Option<u32>) -> Option<String> {
+        formulaires::modele(&id, version).map(|m| m.to_string())
+    }
+
+    /// Envoie un formulaire rempli dans le fil : `valeurs` est un objet JSON indexé
+    /// par id de champ ; le cœur le contrôle contre le modèle (ADR 0022).
+    pub fn envoyer_formulaire(
+        &self,
+        canal: String,
+        modele: String,
+        machine: Option<String>,
+        valeurs: String,
+    ) -> R<String> {
+        let v: serde_json::Value =
+            serde_json::from_str(&valeurs).map_err(|e| ErreurPointage::from(e.to_string()))?;
+        let corps = formulaires::corps_reponse(&canal, &modele, machine.as_deref(), &v)
+            .map_err(ErreurPointage::from)?;
+        Ok(self.j().emettre("formulaire.reponse", corps)?)
     }
 
     /// Tous les clients avec leurs machines et chantiers (ADR 0022).

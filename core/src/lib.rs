@@ -5,5 +5,6 @@ pub mod boite;
 pub mod chantiers;
 pub mod clients;
 pub mod equipements;
+pub mod formulaires;
 pub mod heures;
 pub mod journal;
